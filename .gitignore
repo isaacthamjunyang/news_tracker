@@ -1,0 +1,4 @@
+.env
+news.db
+venv/
+__pycache__/
