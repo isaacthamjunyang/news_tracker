@@ -27,7 +27,7 @@ from news.sources_config import load_source_regions, load_sources_meta
 logger = logging.getLogger(__name__)
 
 FIRST_RUN_MAX_ANALYSE = 60
-MAX_ANALYSE_PER_CYCLE = 15
+MAX_ANALYSE_PER_CYCLE = 30
 CLAUDE_CONCURRENCY = 3
 
 
