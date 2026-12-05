@@ -111,7 +111,7 @@ def load_config() -> Config:
         gnews_api_key=_opt("GNEWS_API_KEY"),
         timezone=_opt("TIMEZONE", "Asia/Singapore"),
         fetch_every_minutes=int(_opt("FETCH_EVERY_MINUTES", "20")),
-        quiet_hours=_opt("QUIET_HOURS", "23:00-07:00"),
+        quiet_hours=_opt("QUIET_HOURS", "00:00-07:00"),
         digest_time=_opt("DIGEST_TIME", "07:30"),
         evening_digest_time=_opt("EVENING_DIGEST_TIME", "18:00"),
         weekly_report_time=_opt("WEEKLY_REPORT_TIME", "SUN 20:00"),

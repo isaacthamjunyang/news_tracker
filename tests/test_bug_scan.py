@@ -213,3 +213,156 @@ class TypingIndicatorTests(unittest.TestCase):
         finally:
             h._write_and_send_answer = orig
         self.assertEqual(actions, ["typing"])
+
+
+class MergeBeforeAnalysisTests(_TempDb):
+    def test_same_event_stories_analysed_once(self):
+        import news.pipeline as p
+        import ai.same_event as se
+
+        saved_id = self._add("https://saved/tsmc", "TSMC adds $100bn to US plans", 7, datetime.now(timezone.utc))
+        items = [
+            RawStory("https://a/1", "TSMC pledges another $100 billion", "A", None, None),
+            RawStory("https://b/1", "Nvidia ships new chip", "B", None, None),
+            RawStory("https://c/1", "Nvidia's new chip is shipping", "C", None, None),
+        ]
+
+        async def fake_groups(client, new_items, saved, db=None, cfg=None):
+            return [["N0", f"S{saved_id}"], ["N1", "N2"]]
+
+        orig = se.group_new_stories
+        se.group_new_stories = fake_groups
+        try:
+            kept, extras, merged = asyncio.run(p._merge_same_event(object(), self.db, None, items))
+        finally:
+            se.group_new_stories = orig
+        self.assertEqual([k.url for k in kept], ["https://b/1"])
+        self.assertEqual([e.url for e in extras["https://b/1"]], ["https://c/1"])
+        self.assertEqual(merged, {saved_id})
+        # The merged link is now known, so the next fetch skips it.
+        self.assertIn("https://a/1", self.db.known_or_rejected_urls(["https://a/1"]))
+
+    def test_check_failure_merges_nothing(self):
+        import news.pipeline as p
+        import ai.same_event as se
+
+        items = [RawStory("https://a/1", "Story", "A", None, None)]
+
+        async def broken(*a, **k):
+            return None
+
+        orig = se.group_new_stories
+        se.group_new_stories = broken
+        try:
+            kept, extras, merged = asyncio.run(p._merge_same_event(object(), self.db, None, items))
+        finally:
+            se.group_new_stories = orig
+        self.assertEqual(kept, items)
+        self.assertEqual((extras, merged), ({}, set()))
+
+
+class FetchOverlapTests(unittest.TestCase):
+    def test_second_fetch_is_skipped_while_one_runs(self):
+        import news.pipeline as p
+
+        runs = []
+
+        async def slow(app):
+            runs.append(1)
+            await asyncio.sleep(0.05)
+
+        orig = p._run_fetch_cycle
+        p._run_fetch_cycle = slow
+        try:
+            app = SimpleNamespace(bot_data={})
+
+            async def go():
+                await asyncio.gather(p.run_fetch_cycle(app), p.run_fetch_cycle(app))
+
+            asyncio.run(go())
+        finally:
+            p._run_fetch_cycle = orig
+        self.assertEqual(len(runs), 1)
+
+
+class QuietHoursTests(unittest.TestCase):
+    def test_midnight_to_seven(self):
+        from zoneinfo import ZoneInfo
+
+        from config import Config
+        from news.pipeline import in_quiet_hours
+
+        cfg = SimpleNamespace(timezone="Asia/Singapore", quiet_start=(0, 0), quiet_end=(7, 0))
+        tz = ZoneInfo("Asia/Singapore")
+        at = lambda h, m: datetime(2026, 12, 6, h, m, tzinfo=tz)
+        self.assertFalse(in_quiet_hours(cfg, at(23, 30)))
+        self.assertTrue(in_quiet_hours(cfg, at(0, 0)))
+        self.assertTrue(in_quiet_hours(cfg, at(6, 59)))
+        self.assertFalse(in_quiet_hours(cfg, at(7, 0)))
+
+
+class ServiceAlertTests(_TempDb):
+    def setUp(self):
+        super().setUp()
+        from bot import service_alerts as sa
+
+        self.sa = sa
+        self.sent = []
+
+        class Bot:
+            async def send_message(inner, chat_id, text, **kw):
+                self.sent.append(text)
+
+        cfg = SimpleNamespace(timezone="Asia/Singapore", telegram_chat_id=1, tavily_monthly_credits=10)
+        self.app = SimpleNamespace(bot_data={"config": cfg, "db": self.db}, bot=Bot())
+        sa._app, sa._loop = self.app, None
+        sa.claude_ok()
+
+    def tearDown(self):
+        self.sa._app = None
+        self.sa.claude_ok()
+        super().tearDown()
+
+    def _run(self, fn):
+        async def go():
+            fn()
+            await asyncio.sleep(0.01)
+        asyncio.run(go())
+
+    def test_credit_alert_sent_once_and_answers_say_unavailable(self):
+        err = type("BadRequestError", (Exception,), {"status_code": 400})(
+            "Your credit balance is too low to access the Anthropic API."
+        )
+        self._run(lambda: (self.sa.claude_failed(err), self.sa.claude_failed(err)))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("out of credit", self.sent[0])
+        self.assertTrue(self.sa.claude_unavailable())
+        self.sa.claude_ok()
+        self.assertFalse(self.sa.claude_unavailable())
+
+    def test_busy_alert_only_after_an_hour(self):
+        err = type("RateLimitError", (Exception,), {"status_code": 429})("slow down")
+        self._run(lambda: self.sa.claude_failed(err))
+        self.assertEqual(self.sent, [])
+        self.sa._claude_busy_since -= 3601
+        self._run(lambda: self.sa.claude_failed(err))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_tavily_80_and_100(self):
+        self._run(lambda: self.sa.tavily_used(7, 10))
+        self._run(lambda: self.sa.tavily_used(8, 10))
+        self._run(lambda: self.sa.tavily_used(9, 10))
+        self._run(lambda: self.sa.tavily_used(10, 10))
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("80%", self.sent[0])
+        self.assertIn("used up", self.sent[1])
+
+    def test_bitly_alert_from_worker_thread(self):
+        async def go():
+            self.sa._loop = asyncio.get_running_loop()
+            await asyncio.to_thread(self.sa.bitly_refused, 429)
+            await asyncio.to_thread(self.sa.bitly_refused, 429)
+            await asyncio.sleep(0.05)
+        asyncio.run(go())
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("is.gd", self.sent[0])

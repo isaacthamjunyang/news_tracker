@@ -574,6 +574,9 @@ async def _call_json_value(
             system=system,
             messages=[{"role": "user", "content": user}],
         )
+        from bot import service_alerts
+
+        service_alerts.claude_ok()
         if db and cfg and getattr(msg, "usage", None):
             log_claude_usage(
                 db, model=model, usage=msg.usage, tz_name=cfg.timezone
@@ -586,8 +589,11 @@ async def _call_json_value(
         if not raw:
             return None
         return _extract_json(raw)
-    except Exception:
+    except Exception as exc:
         logger.exception("Claude %s call failed", model)
+        from bot import service_alerts
+
+        service_alerts.claude_failed(exc)
         return None
 
 
@@ -609,6 +615,9 @@ async def _call_text(
             system=system,
             messages=[{"role": "user", "content": user}],
         )
+        from bot import service_alerts
+
+        service_alerts.claude_ok()
         if db and cfg and getattr(msg, "usage", None):
             log_claude_usage(
                 db, model=model, usage=msg.usage, tz_name=cfg.timezone
@@ -621,8 +630,11 @@ async def _call_text(
         if not text:
             return None
         return sanitize_user_text(text) if sanitize_output else text.strip()
-    except Exception:
+    except Exception as exc:
         logger.exception("Claude %s text call failed", model)
+        from bot import service_alerts
+
+        service_alerts.claude_failed(exc)
         return None
 
 

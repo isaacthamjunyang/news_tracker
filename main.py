@@ -15,6 +15,7 @@ from telegram.ext import (
 )
 
 from ai.search import make_tavily_client
+from bot import service_alerts
 from bot.errors import application_error_handler, wrap_handler
 from bot.handlers import (
     ask_callback,
@@ -32,6 +33,7 @@ from bot.storylines_view import storyline_callback, storylines_cmd
 from config import load_config
 from db.models import Database
 from news.pipeline import (
+    in_quiet_hours,
     run_fetch_cycle,
     send_daily_digest,
     send_evening_digest,
@@ -63,6 +65,8 @@ def main() -> None:
         .token(cfg.telegram_bot_token)
         # Handle several messages at once, so a slow answer doesn't hold up /day.
         .concurrent_updates(True)
+        # Lets limit alerts (Claude, Tavily, Bitly) reach you on Telegram.
+        .post_init(service_alerts._post_init)
         .build()
     )
     app.bot_data["config"] = cfg
@@ -98,6 +102,13 @@ def main() -> None:
     weekly_h, weekly_m = cfg.weekly_report_hm
 
     async def on_fetch(context):
+        # No fetching during quiet hours; the catch-up fetch below runs
+        # when they end, before the morning digest.
+        if in_quiet_hours(cfg):
+            return
+        await run_fetch_cycle(context.application)
+
+    async def on_catch_up(context):
         await run_fetch_cycle(context.application)
 
     async def on_digest(context):
@@ -121,6 +132,12 @@ def main() -> None:
         interval=cfg.fetch_every_minutes * 60,
         first=5,
         name="rss_fetch",
+    )
+    quiet_end_h, quiet_end_m = cfg.quiet_end
+    jq.run_daily(
+        on_catch_up,
+        time=dt_time(hour=quiet_end_h, minute=quiet_end_m, tzinfo=tz),
+        name="quiet_hours_catch_up",
     )
     jq.run_daily(
         on_digest,

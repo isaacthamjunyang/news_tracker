@@ -98,3 +98,63 @@ def apply_groups(
             placed[gi] = len(out)
             out.append((s, []))
     return out
+
+
+NEW_VS_SAVED_USER = """Saved stories (id: headline):
+{saved}
+
+New stories (id: headline | snippet):
+{new}"""
+
+
+async def group_new_stories(
+    client: Any,
+    new_items: list[Any],
+    saved_stories: list[Any],
+    *,
+    db=None,
+    cfg=None,
+) -> list[list[str]] | None:
+    """Group new feed items (ids N0, N1, ...) with each other and with saved
+    stories (ids S<story id>) when they report the same specific event.
+
+    Returns groups of 2+ ids, or None if the check is unavailable.
+    """
+    if client is None or not new_items:
+        return []
+    if len(new_items) < 2 and not saved_stories:
+        return []
+    from ai.claude import _call_json_value
+
+    saved = "\n".join(
+        f"S{s.id}: {(s.headline or '').strip()}" for s in saved_stories
+    ) or "(none)"
+    new = "\n".join(
+        f"N{i}: {(it.headline or '').strip()} | {(it.summary_snippet or '').strip()[:200]}"
+        for i, it in enumerate(new_items)
+    )
+    data = await _call_json_value(
+        client,
+        model=SAME_EVENT_MODEL,
+        system=SAME_EVENT_SYSTEM.replace(
+            "listing only groups", "using the ids exactly as given (like N3 or S120), listing only groups"
+        ),
+        user=NEW_VS_SAVED_USER.format(saved=saved, new=new),
+        max_tokens=400,
+        db=db,
+        cfg=cfg,
+    )
+    if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
+        return None
+    valid_new = {f"N{i}" for i in range(len(new_items))}
+    valid_saved = {f"S{s.id}" for s in saved_stories}
+    groups: list[list[str]] = []
+    for g in data["groups"]:
+        if not isinstance(g, list):
+            continue
+        ids = [str(x).strip().upper() for x in g]
+        ids = [x for x in ids if x in valid_new or x in valid_saved]
+        # A group only matters if it has a new story in it.
+        if len(ids) >= 2 and any(x in valid_new for x in ids):
+            groups.append(ids)
+    return groups

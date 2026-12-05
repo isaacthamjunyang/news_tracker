@@ -52,9 +52,15 @@ def tavily_enrich(
             type(exc).__name__,
             headline[:80],
         )
+        from bot import service_alerts
+
+        service_alerts.tavily_refused(status)
         return ""
     if db:
         log_tavily_usage(db, tz_name=tz_name)
+        from bot import service_alerts
+
+        service_alerts.tavily_after_search(db)
     blocks: list[str] = []
     for hit in response.get("results") or []:
         title = (hit.get("title") or "").strip()

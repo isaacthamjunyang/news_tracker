@@ -382,6 +382,18 @@ async def _write_and_send_answer(
             jargon_level=jargon,
         )
 
+    from ai.claude import is_fallback_answer
+    from bot import service_alerts
+
+    if is_fallback_answer(answer) and service_alerts.claude_unavailable():
+        # Claude itself is down (key or credit): say so, not "the story doesn't say".
+        q = question.strip()
+        if q and not q.endswith("?"):
+            q = q.rstrip(".") + "?"
+        answer = (
+            f"<b><i>🔍 {_esc(q)}</i></b>\n\n"
+            f"{_esc(service_alerts.AI_UNAVAILABLE_TEXT)}"
+        )
     # Blank line between the question and the answer (also fixes older saved answers).
     answer = re.sub(r"(</i></b>)\n(?!\n)", r"\1\n\n", answer, count=1)
     await app.bot.send_message(

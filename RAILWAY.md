@@ -36,7 +36,7 @@ The app creates the parent directory if it does not exist.
 | `TAVILY_API_KEY` | empty | Web search for thin articles |
 | `TIMEZONE` | `Asia/Singapore` | Digest and quiet hours |
 | `FETCH_EVERY_MINUTES` | `20` | RSS fetch interval |
-| `QUIET_HOURS` | `23:00-07:00` | No instant alerts |
+| `QUIET_HOURS` | `00:00-07:00` | No fetching or instant alerts; catch-up fetch when they end |
 | `DIGEST_TIME` | `07:30` | Morning digest (local time) |
 | `EVENING_DIGEST_TIME` | `18:00` | Evening digest (local time) |
 | `WEEKLY_REPORT_TIME` | `SUN 20:00` | Auto `/week` report (day + time, local) |

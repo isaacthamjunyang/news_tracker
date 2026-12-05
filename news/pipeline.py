@@ -234,7 +234,72 @@ def _pick_candidates(
     return candidates, merged_story_ids
 
 
+async def _merge_same_event(
+    client: AsyncAnthropic | None,
+    db: Database,
+    cfg: Config,
+    candidates: list[RawStory],
+) -> tuple[list[RawStory], dict[str, list[RawStory]], set[int]]:
+    """Analyse each news event once.
+
+    New stories about an event that is already saved become extra outlets
+    for that story. New stories about the same event as each other: the
+    first (newest) is analysed and the rest are added as its outlets later.
+    Returns (stories to analyse, extra outlets by main URL, saved ids that
+    gained an outlet). On any failure nothing is merged.
+    """
+    from ai.same_event import group_new_stories
+
+    try:
+        saved = await asyncio.to_thread(db.recent_stories, 48, 60)
+        groups = await group_new_stories(client, candidates, saved, db=db, cfg=cfg)
+    except Exception:
+        logger.exception("Same-event check before analysis failed")
+        groups = None
+    if not groups:
+        return candidates, {}, set()
+    drop: set[int] = set()
+    extras: dict[str, list[RawStory]] = {}
+    merged: set[int] = set()
+    for ids in groups:
+        new_idx = sorted(int(x[1:]) for x in ids if x.startswith("N"))
+        new_idx = [i for i in new_idx if i not in drop]
+        saved_ids = [int(x[1:]) for x in ids if x.startswith("S")]
+        if saved_ids:
+            target = saved_ids[0]
+            for i in new_idx:
+                item = candidates[i]
+                drop.add(i)
+                added = await asyncio.to_thread(
+                    db.add_story_source, target, item.source_name, item.url
+                )
+                if added:
+                    merged.add(target)
+                logger.info("Merged into story %s: %s", target, item.headline[:80])
+        elif len(new_idx) >= 2:
+            main = candidates[new_idx[0]]
+            for i in new_idx[1:]:
+                drop.add(i)
+                extras.setdefault(main.url, []).append(candidates[i])
+    kept = [c for i, c in enumerate(candidates) if i not in drop]
+    if drop:
+        logger.info("Same-event check: %d new stories merged, %d left", len(drop), len(kept))
+    return kept, extras, merged
+
+
 async def run_fetch_cycle(app: Application) -> None:
+    """Fetch and analyse news. Runs are never overlapped: a run that starts
+    while another is going (e.g. the 7 AM catch-up and the hourly fetch)
+    is skipped."""
+    lock: asyncio.Lock = app.bot_data.setdefault("fetch_lock", asyncio.Lock())
+    if lock.locked():
+        logger.info("Fetch already running; skipping this one")
+        return
+    async with lock:
+        await _run_fetch_cycle(app)
+
+
+async def _run_fetch_cycle(app: Application) -> None:
     cfg: Config = app.bot_data["config"]
     db: Database = app.bot_data["db"]
     client: AsyncAnthropic = app.bot_data["anthropic"]
@@ -296,6 +361,22 @@ async def run_fetch_cycle(app: Application) -> None:
         backlog_size = len(candidates)
         candidates.sort(key=lambda c: c.published_at or "", reverse=True)
         cap = FIRST_RUN_MAX_ANALYSE if first_run else MAX_ANALYSE_PER_CYCLE
+        # One analysis per news event: merge same-event stories first, so
+        # duplicates don't use analysis slots (or money).
+        candidates, extra_outlets, merged_now = await _merge_same_event(
+            client, db, cfg, candidates[: cap * 2]
+        )
+        for story_id in merged_now:
+            await asyncio.to_thread(
+                db.refresh_story_verification,
+                story_id,
+                credible_outlets=credible_outlets,
+                social_sources=social_sources,
+                source_regions=source_regions,
+            )
+        if not candidates:
+            logger.info("Fetch cycle: all new items were merged into saved stories")
+            return
         if len(candidates) > cap:
             logger.info("Limiting analysis to %d of %d new items", cap, len(candidates))
             candidates = candidates[:cap]
@@ -346,6 +427,21 @@ async def run_fetch_cycle(app: Application) -> None:
             if result is None:
                 continue
             analysed.append(result)
+            # Same-event stories from other outlets become extra links.
+            item, _analysis, story_id = result
+            extras = extra_outlets.get(item.url) or []
+            for extra in extras:
+                await asyncio.to_thread(
+                    db.add_story_source, story_id, extra.source_name, extra.url
+                )
+            if extras:
+                await asyncio.to_thread(
+                    db.refresh_story_verification,
+                    story_id,
+                    credible_outlets=credible_outlets,
+                    social_sources=social_sources,
+                    source_regions=source_regions,
+                )
 
         stats = app.bot_data["last_fetch_stats"]
         stats["filter_rejected"] = max(

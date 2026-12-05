@@ -539,11 +539,16 @@ class Database:
             for i in range(0, len(urls), 500):
                 chunk = urls[i : i + 500]
                 marks = ",".join("?" * len(chunk))
-                for table in ("stories", "rejected_urls"):
+                for table, col in (
+                    ("stories", "url"),
+                    ("rejected_urls", "url"),
+                    # Links already added as another outlet for a saved story.
+                    ("story_sources", "source_url"),
+                ):
                     rows = conn.execute(
-                        f"SELECT url FROM {table} WHERE url IN ({marks})", chunk
+                        f"SELECT {col} AS u FROM {table} WHERE {col} IN ({marks})", chunk
                     ).fetchall()
-                    found.update(r["url"] for r in rows)
+                    found.update(r["u"] for r in rows)
         return found
 
     def recent_headlines(self, limit: int = 500) -> list[str]:
@@ -552,6 +557,16 @@ class Database:
                 "SELECT headline FROM stories ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
             return [r["headline"] for r in rows]
+
+    def recent_stories(self, hours: int = 48, limit: int = 60) -> list[Story]:
+        """Most recently saved stories from the last `hours` hours."""
+        since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM stories WHERE created_at >= ? ORDER BY id DESC LIMIT ?",
+                (since, limit),
+            ).fetchall()
+        return [self._row_to_story(r) for r in rows]
 
     def recent_headline_ids(self, limit: int = 800) -> list[tuple[int, str]]:
         with self._conn() as conn:

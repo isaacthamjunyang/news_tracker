@@ -238,6 +238,10 @@ def _seconds_until_next_fetch(app: Application) -> float | None:
     jq = app.job_queue
     if jq is None:
         return None
+    from news.pipeline import in_quiet_hours
+
+    if in_quiet_hours(app.bot_data["config"]):
+        return None  # Scheduled fetches are skipped overnight.
     try:
         jobs = jq.get_jobs_by_name("rss_fetch")
     except Exception:

@@ -179,6 +179,15 @@ def _format_next_fetch(cfg: Config, db) -> str:
     tz_name = cfg.timezone
     tz = ZoneInfo(tz_name)
     now = datetime.now(tz)
+    from news.pipeline import in_quiet_hours
+
+    if in_quiet_hours(cfg, now):
+        # No fetching overnight: the next one is when quiet hours end.
+        h, m = cfg.quiet_end
+        next_at = now.replace(hour=h, minute=m, second=0, microsecond=0)
+        if next_at <= now:
+            next_at += timedelta(days=1)
+        return f"Next fetch around {format_time_12h(next_at)} ({tz_name})."
     last_raw = db.get_setting("last_fetch_finished_at")
     if last_raw:
         last_local = parse_iso_local(last_raw, tz_name)

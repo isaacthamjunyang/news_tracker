@@ -47,6 +47,9 @@ def _fetch_bitly_short_url(original: str, token: str) -> str | None:
             original[:80],
         )
     except urllib.error.HTTPError as exc:
+        from bot import service_alerts
+
+        service_alerts.bitly_refused(exc.code)
         logger.warning(
             "Bitly shorten failed HTTP %s for %s: %s",
             exc.code,
