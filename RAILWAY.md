@@ -47,7 +47,7 @@ The app creates the parent directory if it does not exist.
 
 ## Python version
 
-`runtime.txt` and `.python-version` pin **Python 3.12.7**.
+`runtime.txt` and `.python-version` pin **Python 3.14** (the version the bot is tested on locally).
 
 ## Logs
 
