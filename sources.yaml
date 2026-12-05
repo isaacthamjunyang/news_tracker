@@ -1,0 +1,67 @@
+# Credible outlets: used to compute Verified / Partly verified / Unverified
+credible_outlets:
+  - The Verge
+  - TechCrunch
+  - Ars Technica
+  - MIT Technology Review
+  - VentureBeat
+  - Wired
+  - The Register
+  - Reuters
+  - Channel News Asia
+  - CNA
+  - Straits Times
+  - Google
+  - OpenAI
+  - Anthropic
+  - Hugging Face
+
+social_sources:
+  - Reddit
+  - Hacker News
+  - Bluesky
+  - YouTube
+
+rss:
+  - name: The Verge AI
+    url: https://www.theverge.com/rss/ai-artificial-intelligence/index.xml
+    region: US
+  - name: TechCrunch AI
+    url: https://techcrunch.com/category/artificial-intelligence/feed/
+    region: US
+  - name: Ars Technica
+    url: https://feeds.arstechnica.com/arstechnica/technology-lab
+    region: US
+  - name: MIT Technology Review
+    url: https://www.technologyreview.com/feed/
+    region: US
+  - name: VentureBeat AI
+    url: https://feeds.feedburner.com/venturebeat/SZYF
+    region: US
+  - name: Wired AI
+    url: https://www.wired.com/feed/tag/ai/latest/rss
+    region: US
+  - name: The Register
+    url: https://www.theregister.com/headlines.atom
+    region: UK
+  - name: Reuters Technology
+    url: https://news.google.com/rss/search?q=site:reuters.com+(technology+OR+artificial+intelligence)&hl=en-US&gl=US&ceid=US:en
+    region: UK
+  - name: CNA Technology
+    url: https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6936
+    region: Singapore
+  - name: Straits Times Tech
+    url: https://news.google.com/rss/search?q=site:straitstimes.com+technology&hl=en-SG&gl=SG&ceid=SG:en
+    region: Singapore
+  - name: Google AI Blog
+    url: https://blog.google/technology/ai/rss/
+    region: US
+  - name: OpenAI News
+    url: https://openai.com/news/rss.xml
+    region: US
+  - name: Anthropic News
+    url: https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml
+    region: US
+  - name: Hugging Face Blog
+    url: https://huggingface.co/blog/feed.xml
+    region: EU

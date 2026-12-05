@@ -1,0 +1,552 @@
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from anthropic import AsyncAnthropic
+from telegram.ext import Application
+
+from ai.budget import check_budget_alerts, effective_analysis_model
+from ai.claude import analyse_story, filter_ai_tech_story
+from ai.followup import ensure_preset_follow_up_buttons
+from ai.story_topics import assign_story_topics
+from bot.fetch_eta import format_empty_period_message
+from bot.periods import breaking_header, digest_header, period_limit, period_window
+from bot.reports import send_story_index
+from config import Config
+from db.models import Database, Story
+from news.cover_image import resolve_cover_image
+from news.dedupe import headlines_similar, is_duplicate_headline
+from news.fetch_progress import FetchProgress
+from news.fetchers import RawStory, fetch_all_sources
+from news.sources_config import load_source_regions, load_sources_meta
+
+logger = logging.getLogger(__name__)
+
+FIRST_RUN_MAX_ANALYSE = 60
+MAX_ANALYSE_PER_CYCLE = 15
+CLAUDE_CONCURRENCY = 3
+
+
+def in_quiet_hours(cfg: Config, now: datetime | None = None) -> bool:
+    tz = ZoneInfo(cfg.timezone)
+    now = now or datetime.now(tz)
+    h, m = now.hour, now.minute
+    mins = h * 60 + m
+    qs_h, qs_m = cfg.quiet_start
+    qe_h, qe_m = cfg.quiet_end
+    start = qs_h * 60 + qs_m
+    end = qe_h * 60 + qe_m
+    if start > end:
+        return mins >= start or mins < end
+    return start <= mins < end
+
+
+async def _enrich_saved_story(
+    client: AsyncAnthropic | None,
+    db: Database,
+    cfg: Config,
+    *,
+    story_id: int,
+    item: RawStory,
+    analysis: dict[str, Any],
+) -> None:
+    try:
+        buttons = await ensure_preset_follow_up_buttons(
+            client,
+            headline=item.headline,
+            source_name=item.source_name,
+            entities_raw=list(analysis.get("entities") or []),
+            summary=str(analysis.get("summary", "")),
+            db=db,
+            cfg=cfg,
+        )
+        if buttons:
+            await asyncio.to_thread(db.set_follow_up_buttons, story_id, buttons)
+    except Exception:
+        logger.exception(
+            "Follow-up buttons failed for story %s (%s)",
+            story_id,
+            item.headline[:80],
+        )
+    try:
+        topic_slugs = await assign_story_topics(
+            client,
+            headline=item.headline,
+            summary=str(analysis.get("summary", "")),
+            db=db,
+            cfg=cfg,
+        )
+        await asyncio.to_thread(db.set_story_topic_slugs, story_id, topic_slugs or [])
+    except Exception:
+        logger.exception(
+            "Topic tags failed for story %s (%s)", story_id, item.headline[:80]
+        )
+
+
+async def _process_story_with_limit(
+    sem: asyncio.Semaphore,
+    client: AsyncAnthropic,
+    item: RawStory,
+    db: Database,
+    cfg: Config,
+    analysis_model: str,
+    jargon_level: str,
+    progress: FetchProgress | None,
+    app: Application,
+    *,
+    credible_outlets: list[str],
+    social_sources: list[str],
+    source_regions: dict[str, str],
+    first_run: bool,
+) -> tuple[RawStory, dict[str, Any], int] | None:
+    async with sem:
+        t0 = time.monotonic()
+        story_id: int | None = None
+        try:
+            is_ai = await filter_ai_tech_story(
+                client,
+                headline=item.headline,
+                source_name=item.source_name,
+                url=item.url,
+                snippet=item.summary_snippet,
+                db=db,
+                cfg=cfg,
+            )
+            if is_ai is None:
+                return None  # Claude call failed; try this story next fetch.
+            if not is_ai:
+                await asyncio.to_thread(db.mark_url_rejected, item.url)
+                return None
+            analysis = await analyse_story(
+                client,
+                headline=item.headline,
+                source_name=item.source_name,
+                url=item.url,
+                snippet=item.summary_snippet,
+                analysis_model=analysis_model,
+                db=db,
+                cfg=cfg,
+                jargon_level=jargon_level,
+            )
+            if not analysis:
+                return None
+            cover = await asyncio.to_thread(
+                resolve_cover_image, item.image_url, item.url
+            )
+            from bot.story_emoji import headline_emoji_for_content
+
+            why_raw = analysis.get("why_it_matters", "")
+            if isinstance(why_raw, list):
+                why_text = "\n\n".join(str(p) for p in why_raw)
+            else:
+                why_text = str(why_raw)
+            headline_emoji = headline_emoji_for_content(
+                item.headline,
+                str(analysis.get("summary", "")),
+                why_text,
+            )
+            story_id = await asyncio.to_thread(
+                db.insert_story,
+                url=item.url,
+                headline=item.headline,
+                source_name=item.source_name,
+                published_at=item.published_at,
+                analysis=analysis,
+                cover_image_url=cover,
+                headline_emoji=headline_emoji,
+                seen=first_run,
+                credible_outlets=credible_outlets,
+                social_sources=social_sources,
+            )
+            await asyncio.to_thread(
+                db.refresh_story_verification,
+                story_id,
+                credible_outlets=credible_outlets,
+                social_sources=social_sources,
+                source_regions=source_regions,
+            )
+            await _enrich_saved_story(
+                client, db, cfg, story_id=story_id, item=item, analysis=analysis
+            )
+            stats = app.bot_data.setdefault(
+                "last_fetch_stats",
+                {
+                    "raw_items": 0,
+                    "candidates": 0,
+                    "analysed": 0,
+                    "filter_rejected": 0,
+                    "analysis_tasks_done": 0,
+                },
+            )
+            stats["analysed"] = int(stats.get("analysed", 0)) + 1
+            logger.info("Saved story %s: %s", story_id, item.headline[:80])
+            return item, analysis, story_id
+        except Exception:
+            logger.exception(
+                "Failed to analyse/save story: %s", item.headline[:80]
+            )
+            return None
+        finally:
+            if progress:
+                progress.complete_story()
+            stats = app.bot_data.get("last_fetch_stats")
+            if stats is not None:
+                stats["analysis_tasks_done"] = int(
+                    stats.get("analysis_tasks_done", 0)
+                ) + 1
+            await asyncio.to_thread(
+                db.record_analysis_story_duration, time.monotonic() - t0
+            )
+
+
+def _pick_candidates(
+    db: Database, raw_items: list[RawStory]
+) -> tuple[list[RawStory], set[int]]:
+    """New stories worth analysing, plus saved stories that gained a source."""
+    skip = db.known_or_rejected_urls([i.url for i in raw_items])
+    known_headlines = db.recent_headlines()
+    recent_ids = db.recent_headline_ids()
+    merged_story_ids: set[int] = set()
+    candidates: list[RawStory] = []
+    seen_urls: set[str] = set()
+    for item in raw_items:
+        if item.url in seen_urls or item.url in skip:
+            continue
+        seen_urls.add(item.url)
+        merge_id = next(
+            (sid for sid, known in recent_ids if headlines_similar(item.headline, known)),
+            None,
+        )
+        if merge_id:
+            if db.add_story_source(merge_id, item.source_name, item.url):
+                merged_story_ids.add(merge_id)
+            continue
+        if is_duplicate_headline(item.headline, known_headlines):
+            continue
+        if any(headlines_similar(item.headline, c.headline) for c in candidates):
+            continue
+        candidates.append(item)
+        known_headlines.append(item.headline)
+    return candidates, merged_story_ids
+
+
+async def run_fetch_cycle(app: Application) -> None:
+    cfg: Config = app.bot_data["config"]
+    db: Database = app.bot_data["db"]
+    client: AsyncAnthropic = app.bot_data["anthropic"]
+    chat_id = cfg.telegram_chat_id
+
+    _rss, credible_outlets, social_sources = load_sources_meta(cfg.sources_path)
+    source_regions = load_source_regions(cfg.sources_path)
+
+    progress: FetchProgress = app.bot_data.setdefault("fetch_progress", FetchProgress())
+    cycle_t0 = time.monotonic()
+    raw_items: list[RawStory] = []
+    try:
+        raw_items = await asyncio.to_thread(
+            fetch_all_sources, cfg.sources_path, progress
+        )
+        cycle_seconds = time.monotonic() - cycle_t0
+        await asyncio.to_thread(
+            db.record_fetch_cycle,
+            duration_sec=cycle_seconds,
+            failing_sources=progress.failing,
+            site_seconds=progress.last_site_seconds,
+        )
+        first_run = db.is_first_run()
+        # Headline matching is slow-ish, so it runs off the event loop and
+        # the bot keeps answering while it works.
+        candidates, merged_story_ids = await asyncio.to_thread(
+            _pick_candidates, db, raw_items
+        )
+
+        for story_id in merged_story_ids:
+            await asyncio.to_thread(
+                db.refresh_story_verification,
+                story_id,
+                credible_outlets=credible_outlets,
+                social_sources=social_sources,
+                source_regions=source_regions,
+            )
+
+        await asyncio.to_thread(
+            db.refresh_all_verification,
+            credible_outlets=credible_outlets,
+            social_sources=social_sources,
+            source_regions=source_regions,
+        )
+
+        if not candidates:
+            app.bot_data["last_fetch_stats"] = {
+                "raw_items": len(raw_items),
+                "candidates": 0,
+                "analysed": 0,
+                "filter_rejected": 0,
+                "analysis_tasks_done": 0,
+            }
+            logger.info(
+                "Fetch cycle: no new items (fetched=%d)", len(raw_items)
+            )
+            return
+
+        backlog_size = len(candidates)
+        candidates.sort(key=lambda c: c.published_at or "", reverse=True)
+        cap = FIRST_RUN_MAX_ANALYSE if first_run else MAX_ANALYSE_PER_CYCLE
+        if len(candidates) > cap:
+            logger.info("Limiting analysis to %d of %d new items", cap, len(candidates))
+            candidates = candidates[:cap]
+
+        logger.info("Fetch cycle: %d new items to analyse", len(candidates))
+
+        app.bot_data["last_fetch_stats"] = {
+            "raw_items": len(raw_items),
+            "candidates": len(candidates),
+            "analysed": 0,
+            "filter_rejected": 0,
+            "analysis_tasks_done": 0,
+        }
+
+        analysis_model = await effective_analysis_model(db, cfg)
+        jargon_level = db.get_jargon_level()
+        progress.begin_analysis(len(candidates))
+        sem = asyncio.Semaphore(CLAUDE_CONCURRENCY)
+        results = await asyncio.gather(
+            *[
+                _process_story_with_limit(
+                    sem,
+                    client,
+                    item,
+                    db,
+                    cfg,
+                    analysis_model,
+                    jargon_level,
+                    progress,
+                    app,
+                    credible_outlets=credible_outlets,
+                    social_sources=social_sources,
+                    source_regions=source_regions,
+                    first_run=first_run,
+                )
+                for item in candidates
+            ],
+            return_exceptions=True,
+        )
+
+        analysed: list[tuple[RawStory, dict, int]] = []
+        errors = 0
+        for result in results:
+            if isinstance(result, BaseException):
+                errors += 1
+                logger.error("Analyse task failed: %s", result, exc_info=result)
+                continue
+            if result is None:
+                continue
+            analysed.append(result)
+
+        stats = app.bot_data["last_fetch_stats"]
+        stats["filter_rejected"] = max(
+            0,
+            int(stats.get("analysis_tasks_done", 0)) - len(analysed),
+        )
+        logger.info(
+            "Fetch cycle stats: fetched=%d candidates=%d saved=%d "
+            "task_errors=%d tasks_done=%d",
+            len(raw_items),
+            len(candidates),
+            len(analysed),
+            errors,
+            stats.get("analysis_tasks_done"),
+        )
+
+        if not analysed:
+            if first_run:
+                db.mark_first_run_complete()
+            return
+
+        alerts_to_send: list[int] = []
+
+        if first_run:
+            all_ids = [x[2] for x in analysed]
+            db.mark_seen_ids(all_ids)
+            top3_sent = db.get_setting("first_run_top3_sent") == "1"
+            if not top3_sent and analysed:
+                analysed.sort(
+                    key=lambda x: int(x[1].get("importance", 1)), reverse=True
+                )
+                alerts_to_send = [x[2] for x in analysed[:3]]
+                db.set_setting("first_run_top3_sent", "1")
+                logger.info(
+                    "First run intro: sending top %d of %d",
+                    len(alerts_to_send),
+                    len(all_ids),
+                )
+            if backlog_size <= cap:
+                db.mark_first_run_complete()
+                logger.info("First run backfill complete")
+        else:
+            for _item, analysis, story_id in analysed:
+                importance = int(analysis.get("importance", 1))
+                if importance < 8:
+                    continue
+                if in_quiet_hours(cfg):
+                    db.mark_queued(story_id)
+                    logger.info("Queued story %s (importance %s)", story_id, importance)
+                else:
+                    alerts_to_send.append(story_id)
+
+        if alerts_to_send:
+            alert_stories: list = []
+            for story_id in alerts_to_send:
+                story = db.get_story(story_id)
+                if story:
+                    alert_stories.append(story)
+            if alert_stories:
+                await send_story_index(
+                    app,
+                    chat_id=chat_id,
+                    stories=alert_stories,
+                    header=breaking_header(cfg.timezone),
+                )
+                for story_id in alerts_to_send:
+                    db.mark_instant_sent(story_id)
+
+        await check_budget_alerts(app)
+    finally:
+        timing = progress.timing_summary()
+        if timing:
+            try:
+                await asyncio.to_thread(db.record_fetch_cycle_timing, timing)
+            except Exception:
+                logger.exception("Could not record fetch cycle timing")
+        progress.finish()
+
+
+async def send_daily_digest(app: Application) -> None:
+    cfg: Config = app.bot_data["config"]
+    db: Database = app.bot_data["db"]
+    chat_id = cfg.telegram_chat_id
+
+    queued = db.queued_stories()
+    if queued:
+        await send_story_index(
+            app,
+            chat_id=chat_id,
+            stories=queued,
+            header=breaking_header(cfg.timezone),
+        )
+        for story in queued:
+            db.mark_instant_sent(story.id)
+
+    sent_ids = {s.id for s in queued}
+    # Only stories since last night's evening digest, so nothing repeats.
+    since = _today_at(cfg, cfg.evening_digest_time) - timedelta(days=1)
+    stories = _stories_since(db, cfg, since, exclude=sent_ids)[:14]
+    if not stories:
+        return
+    await send_story_index(
+        app,
+        chat_id=chat_id,
+        stories=stories,
+        header=digest_header(cfg.timezone),
+        limit=8,
+    )
+
+
+EVENING_DIGEST_LIMIT = 5
+
+
+def _today_at(cfg: Config, hhmm: str) -> datetime:
+    h, m = (int(x) for x in hhmm.split(":"))
+    now = datetime.now(ZoneInfo(cfg.timezone))
+    return now.replace(hour=h, minute=m, second=0, microsecond=0)
+
+
+def _stories_since(
+    db: Database, cfg: Config, since: datetime, *, exclude: set[int] | None = None
+) -> list[Story]:
+    """Past-24h stories, best first, that came in at or after `since`."""
+    exclude = exclude or set()
+    pool = db.stories_for_period_report("day", cfg.timezone, 60)
+    return [
+        s
+        for s in pool
+        if s.id not in exclude
+        and (ts := db.story_display_time(s, cfg.timezone)) is not None
+        and ts >= since
+    ]
+
+
+async def send_evening_digest(app: Application) -> None:
+    """Top 5 stories that arrived since this morning's digest."""
+    cfg: Config = app.bot_data["config"]
+    db: Database = app.bot_data["db"]
+    stories = _stories_since(db, cfg, _today_at(cfg, cfg.digest_time))
+    if not stories:
+        logger.info("Evening digest skipped (no new stories since the morning)")
+        return
+    await send_story_index(
+        app,
+        chat_id=cfg.telegram_chat_id,
+        stories=stories[: EVENING_DIGEST_LIMIT + 4],
+        header=digest_header(cfg.timezone, evening=True),
+        limit=EVENING_DIGEST_LIMIT,
+    )
+
+
+async def send_monthly_report(app: Application) -> None:
+    """Runs on the last day of each month: "This Month in AI and Tech"."""
+    cfg: Config = app.bot_data["config"]
+    db: Database = app.bot_data["db"]
+    chat_id = cfg.telegram_chat_id
+
+    _, _, header = period_window("month", cfg.timezone)
+    limit = period_limit("month")
+    stories = db.stories_for_period_report("month", cfg.timezone, limit + 6)
+    if not stories:
+        logger.info("Monthly report skipped (no stories)")
+        return
+    await send_story_index(
+        app,
+        chat_id=chat_id,
+        stories=stories,
+        header=header,
+        limit=limit,
+    )
+    logger.info("Sent monthly auto-report (%d stories)", len(stories))
+
+
+async def send_weekly_report(app: Application) -> None:
+    cfg: Config = app.bot_data["config"]
+    db: Database = app.bot_data["db"]
+    chat_id = cfg.telegram_chat_id
+
+    start, end, header = period_window("week", cfg.timezone)
+    limit = period_limit("week")
+    stories = db.stories_for_period_report("week", cfg.timezone, limit + 6)
+    if not stories:
+        from telegram import LinkPreviewOptions
+
+        await app.bot.send_message(
+            chat_id=chat_id,
+            text=format_empty_period_message(app),
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
+        return
+    await send_story_index(
+        app,
+        chat_id=chat_id,
+        stories=stories,
+        header=header,
+        limit=limit,
+    )
+    logger.info("Sent weekly auto-report (%d stories)", len(stories))
+    try:
+        from bot.storylines_view import send_storylines_list
+
+        await send_storylines_list(app, chat_id)
+    except Exception:
+        logger.exception("Storylines for the weekly report failed")

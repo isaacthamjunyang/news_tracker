@@ -1,0 +1,10 @@
+python-telegram-bot[job-queue]==22.8
+anthropic==2.17.0
+feedparser==6.0.14
+httpx==0.28.1
+python-dotenv==1.2.4
+PyYAML==6.0.4
+tavily-python==0.8.5
+trafilatura==2.4.0
+# Time zone data for servers that don't ship it (needed for Asia/Singapore).
+tzdata==2026.6
