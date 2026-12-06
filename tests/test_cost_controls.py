@@ -156,3 +156,36 @@ class PriceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProjectionTests(_TempDb):
+    def test_needs_three_full_days(self):
+        from ai.usage import projected_from_recent
+
+        self.assertIsNone(projected_from_recent(9.0, [0.2, 0.3]))
+
+    def test_projects_from_recent_average(self):
+        from datetime import datetime
+
+        from ai.usage import projected_from_recent
+
+        now = datetime(2026, 12, 21, 12, 0)
+        # 1.00 so far + 0.30/day for the 10 days left in December.
+        self.assertAlmostEqual(
+            projected_from_recent(1.0, [0.2, 0.3, 0.4], now=now), 4.0
+        )
+
+    def test_first_partial_day_is_left_out(self):
+        from datetime import timedelta, timezone as tz
+
+        from datetime import datetime
+
+        first = datetime.now(tz.utc) - timedelta(days=1)
+        with self.db._conn() as conn:
+            conn.execute(
+                "INSERT INTO usage_log (created_at, month_key, service, model, "
+                "input_tokens, output_tokens, cost_usd) VALUES (?, '2026-12', "
+                "'claude', 'claude-sonnet-5-5', 0, 0, 9.0)",
+                (first.isoformat(),),
+            )
+        self.assertEqual(self.db.usage_recent_daily_totals("Asia/Singapore"), [])

@@ -59,3 +59,25 @@ def projected_month_end(
         return month_spend
     daily = month_spend / day
     return daily * days_in_month
+
+MIN_DAYS_FOR_PROJECTION = 3
+
+
+def projected_from_recent(
+    month_spend: float,
+    recent_daily: list[float],
+    now: datetime | None = None,
+    tz_name: str = "Asia/Singapore",
+) -> float | None:
+    """Month-end estimate from the average of recent full days.
+
+    recent_daily holds the totals of the last few completed days (up to 7)
+    that the bot was running. Returns None until there are enough of them,
+    so one unusual first day can't produce a wild estimate.
+    """
+    if len(recent_daily) < MIN_DAYS_FOR_PROJECTION:
+        return None
+    now = now or datetime.now(ZoneInfo(tz_name))
+    days_left = monthrange(now.year, now.month)[1] - now.day
+    daily = sum(recent_daily) / len(recent_daily)
+    return month_spend + daily * days_left

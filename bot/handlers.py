@@ -11,7 +11,7 @@ from ai.claude import (
     answer_follow_up_question,
     answer_general_question,
 )
-from ai.usage import projected_month_end
+from ai.usage import projected_from_recent
 from bot.messaging import ensure_follow_up_buttons, send_story_card
 from bot.period_reports import deliver_period_report
 from db.models import Database
@@ -80,7 +80,14 @@ async def usage_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     tz = cfg.timezone
     month_total = db.usage_month_total(tz)
     today = db.usage_today_total(tz)
-    projected = projected_month_end(month_total, tz_name=tz)
+    projected = projected_from_recent(
+        month_total, db.usage_recent_daily_totals(tz), tz_name=tz
+    )
+    projected_text = (
+        f"${projected:.2f} (based on recent days)"
+        if projected is not None
+        else "not enough data yet"
+    )
     by_model = db.usage_month_by_model(tz)
     tavily_cost = db.usage_month_tavily(tz)
     from ai.tavily_budget import tavily_status_line, tavily_usage_warning_line
@@ -89,7 +96,7 @@ async def usage_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "<b>API usage</b>",
         f"This month: <b>${month_total:.2f}</b> (budget ${cfg.monthly_budget_usd:.2f})",
         f"Today: ${today:.2f}",
-        f"Projected month-end: ${projected:.2f}",
+        f"Projected month-end: {projected_text}",
         "",
         "<b>By model (this month)</b>",
     ]

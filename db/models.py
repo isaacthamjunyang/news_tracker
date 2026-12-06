@@ -1289,6 +1289,39 @@ class Database:
                 (profile, now, entity_id),
             )
 
+    def usage_recent_daily_totals(self, tz_name: str, days: int = 7) -> list[float]:
+        """Spend of each completed day (before today) in the last `days`.
+
+        Only whole days the bot ran count: the day usage was first logged is
+        left out, as it was partial and held the costly first fetch."""
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo(tz_name)
+        today_start = datetime.now(tz).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        with self._conn() as conn:
+            first = conn.execute("SELECT MIN(created_at) FROM usage_log").fetchone()[0]
+            if not first:
+                return []
+            first_dt = datetime.fromisoformat(first).astimezone(tz)
+            totals: list[float] = []
+            for back in range(1, days + 1):
+                start = today_start - timedelta(days=back)
+                end = start + timedelta(days=1)
+                if start < first_dt:
+                    break
+                row = conn.execute(
+                    "SELECT COALESCE(SUM(cost_usd), 0) FROM usage_log "
+                    "WHERE created_at >= ? AND created_at < ?",
+                    (
+                        start.astimezone(timezone.utc).isoformat(),
+                        end.astimezone(timezone.utc).isoformat(),
+                    ),
+                ).fetchone()
+                totals.append(float(row[0]))
+            return totals
+
     def log_usage(
         self,
         *,
