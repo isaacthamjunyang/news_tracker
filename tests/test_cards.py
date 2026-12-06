@@ -105,7 +105,7 @@ class StoryCardParagraphTests(unittest.TestCase):
         self.assertIn("<b>2. 💸 OpenAI raises funding</b>", block)
         self.assertIn("➡️ https://is.gd/abc", block)
         self.assertIn("OpenAI raises funding</b>\n\nA short explainer here.", block)
-        self.assertLessEqual(count_words(report_teaser(story, brief="word " * 60)), 20)
+        self.assertLessEqual(count_words(report_teaser(story, brief="word " * 100)), 30)
 
     def test_topic_emoji_fallback(self):
         story = self._story(headline="Something vague happened")
@@ -130,7 +130,8 @@ class StoryCardParagraphTests(unittest.TestCase):
             "chipmaking toward the US, which could reshape global chip supply chains."
         )
         teaser = report_teaser(story, brief=brief)
-        self.assertTrue(teaser.endswith("toward the US."))
+        # A complete sentence is kept whole, never cut at a comma.
+        self.assertTrue(teaser.endswith("global chip supply chains."))
 
     def test_card_section_headers_have_blank_line(self):
         card = format_story_card(

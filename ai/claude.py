@@ -58,6 +58,7 @@ URL: {url}
 Snippet: {snippet}
 
 Is this AI or broader technology news worth summarising for a tech audience?
+Answer false for newsletter roundups or briefings that list several unrelated stories (e.g. "X grilling, Y state visit, Z meeting").
 Return JSON: {{"is_ai_tech": true or false}}"""
 
 ANALYSIS_SYSTEM_BASE = """You are a veteran computer science professor and technology industry analyst.
@@ -70,7 +71,7 @@ WHY_MAX_WORDS = 60
 WHY_MAX_SENTENCES = 5
 HISTORICAL_MAX_WORDS = 20
 SG_MAX_WORDS = 30
-BRIEF_MAX_WORDS = 20
+BRIEF_MAX_WORDS = 30
 
 ANALYSIS_WRITING_RULES = f"""
 What happened? (summary — max {SUMMARY_MAX_WORDS} words, max {SUMMARY_MAX_SENTENCES} sentences)
@@ -160,7 +161,7 @@ Source: {source_name}
 What happened: {summary}
 Why it matters: {why}
 
-Write one line explaining why this story matters to a reader, max {max_words} words, plain English, no line break."""
+Write one complete sentence explaining why this story matters to a reader, max {max_words} words, plain English, no line break. It must have a subject and a main verb and make sense on its own."""
 
 FOLLOWUP_ANSWER_BASE = """You answer a reader's follow-up question about a news story.
 Be specific and show real-world impact: concrete numbers, who is affected, what changes next, or why it is a turning point.

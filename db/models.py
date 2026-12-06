@@ -319,6 +319,14 @@ class Database:
                 "UPDATE stories SET cover_image_url = NULL "
                 "WHERE url LIKE '%news.google.com%'"
             )
+            # Digest lines were saved cut off mid-sentence; write them again.
+            if not conn.execute(
+                "SELECT 1 FROM settings WHERE key = 'period_brief_reset_v1'"
+            ).fetchone():
+                conn.execute("UPDATE stories SET period_brief = NULL")
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('period_brief_reset_v1', '1')"
+                )
             # v8: questions shortened to fit a phone; rewrite on next open.
             cleared8 = conn.execute(
                 "SELECT value FROM settings WHERE key = ?",

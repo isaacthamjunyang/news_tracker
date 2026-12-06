@@ -136,15 +136,15 @@ def trim_to_word_limit(text: str, max_words: int) -> str:
             break
     if kept:
         return " ".join(kept)
-    # The first sentence alone is too long. Never chop it mid-phrase
-    # ("could reshape global."): end at a clause break instead.
+    # The first sentence alone is too long. A somewhat long but complete
+    # sentence beats a cut one: cutting at a comma left half-sentences like
+    # "says a verified proof of the Riemann hypothesis, a famous problem."
     first = sents[0] if sents else text
+    if count_words(first) <= max_words * 2:
+        return first
     clause = _cut_at_clause(first, max_words)
     if clause:
         return clause
-    # No clean break: a slightly long but complete sentence beats a broken one.
-    if count_words(first) <= int(max_words * 1.6):
-        return first
     tokens = first.split()
     chunk = " ".join(tokens[:max_words]).rstrip(",;:")
     if chunk and not chunk.endswith((".", "!", "?")):
