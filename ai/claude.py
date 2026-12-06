@@ -669,6 +669,81 @@ async def filter_ai_tech_story(
     return bool(data.get("is_ai_tech", False))
 
 
+QUICK_SUMMARY_USER = f"""Headline: {{headline}}
+Source: {{source_name}}
+Article URL: {{url}}
+Source material:
+{{source_block}}
+
+Write the summary to this rule:
+What happened? (summary — max {SUMMARY_MAX_WORDS} words, max {SUMMARY_MAX_SENTENCES} sentences)
+- Open with a one-sentence topic overview, then the key facts: who, what, when, and the specific numbers or claims in the sources.
+
+Return JSON with these keys:
+- summary: string — max {SUMMARY_MAX_WORDS} words, max {SUMMARY_MAX_SENTENCES} sentences.
+- entities: array of up to 4 objects with "name", "kind" ("person" or "thing"), "short_bio" (one line). Exclude journalists and bylined authors.
+- is_geopolitical: boolean
+- importance: integer 1–10 (8+ = very significant)"""
+
+
+async def quick_summarise_story(
+    client: AsyncAnthropic,
+    *,
+    headline: str,
+    source_name: str,
+    url: str,
+    snippet: str | None,
+    db: Database | None = None,
+    cfg: Config | None = None,
+    jargon_level: str = "standard",
+) -> dict[str, Any] | None:
+    """Cheap fetch-time pass: summary, importance and entities only.
+
+    The full analysis (why it matters, history, Singapore angle...) is
+    written later by analyse_story, the first time the story is opened.
+    """
+    source_block = await _gather_source_block(
+        url=url, headline=headline, snippet=snippet, for_analysis=True
+    )
+    user = QUICK_SUMMARY_USER.format(
+        headline=headline,
+        source_name=source_name,
+        url=url,
+        source_block=source_block,
+    )
+    system = _system_with_style(
+        ANALYSIS_SYSTEM_BASE, user_facing=True, jargon_level=jargon_level
+    )
+    data = await _call_json(
+        client,
+        model=FILTER_MODEL,
+        system=system,
+        user=user,
+        max_tokens=800,
+        db=db,
+        cfg=cfg,
+    )
+    if not data:
+        return None
+    summary, _ = constrain_text(
+        limit_lines(str(data.get("summary", "") or ""), 3),
+        max_words=SUMMARY_MAX_WORDS,
+        max_sentences=SUMMARY_MAX_SENTENCES,
+    )
+    if not summary:
+        return None
+    try:
+        importance = max(1, min(10, int(data.get("importance", 1))))
+    except (TypeError, ValueError):
+        importance = 1
+    return {
+        "summary": summary,
+        "entities": list(data.get("entities") or [])[:4],
+        "is_geopolitical": bool(data.get("is_geopolitical", False)),
+        "importance": importance,
+    }
+
+
 async def analyse_story(
     client: AsyncAnthropic,
     *,

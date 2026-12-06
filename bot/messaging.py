@@ -65,6 +65,61 @@ async def _ensure_follow_up_buttons(app: Application, story: Story) -> list[dict
     return buttons
 
 
+class FullAnalysisFailed(RuntimeError):
+    """The full analysis could not be written; the tap can be retried."""
+
+
+async def ensure_full_analysis(app: Application, story: Story) -> Story:
+    """Write the full analysis the first time a story is opened, then reuse it.
+
+    Fetching only saves a short summary; the expensive write-up happens here,
+    once per story, and is stored in the database.
+    """
+    if story.analysis_done:
+        return story
+    locks: dict[int, asyncio.Lock] = app.bot_data.setdefault("analysis_locks", {})
+    lock = locks.setdefault(story.id, asyncio.Lock())
+    async with lock:
+        db: Database = app.bot_data["db"]
+        fresh = await asyncio.to_thread(db.get_story, story.id) or story
+        if fresh.analysis_done:
+            return fresh
+        from ai.budget import check_budget_alerts, effective_analysis_model
+        from ai.claude import analyse_story
+
+        cfg = app.bot_data["config"]
+        analysis = await analyse_story(
+            app.bot_data["anthropic"],
+            headline=fresh.headline,
+            source_name=fresh.source_name,
+            url=fresh.url,
+            snippet=fresh.summary,
+            analysis_model=await effective_analysis_model(db, cfg),
+            db=db,
+            cfg=cfg,
+            jargon_level=db.get_jargon_level(),
+        )
+        if not analysis:
+            raise FullAnalysisFailed(f"story {fresh.id}")
+        await asyncio.to_thread(db.save_full_analysis, fresh.id, analysis)
+        try:
+            await check_budget_alerts(app)
+        except Exception:
+            logger.exception("Budget check after analysis failed")
+        return await asyncio.to_thread(db.get_story, fresh.id) or fresh
+
+
+async def _keep_typing(bot: Bot, chat_id: int) -> None:
+    from telegram.constants import ChatAction
+
+    while True:
+        try:
+            await bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
+        except Exception as exc:
+            logger.info("Could not show typing indicator: %s", exc)
+        await asyncio.sleep(4)
+
+
 async def send_story_card(
     bot: Bot,
     *,
@@ -75,6 +130,15 @@ async def send_story_card(
     db: Database,
     disable_preview: bool = False,
 ) -> None:
+    if not story.analysis_done:
+        # First open: "typing…" shows while the full analysis is written.
+        typing = asyncio.create_task(_keep_typing(bot, chat_id))
+        try:
+            story = await ensure_full_analysis(app, story)
+            # Cached, so the call further down returns at once.
+            await ensure_follow_up_buttons(app, story)
+        finally:
+            typing.cancel()
     cfg = app.bot_data["config"]
     bitly = cfg.bitly_token
     article_short = await asyncio.to_thread(

@@ -9,9 +9,8 @@ from zoneinfo import ZoneInfo
 from anthropic import AsyncAnthropic
 from telegram.ext import Application
 
-from ai.budget import check_budget_alerts, effective_analysis_model
-from ai.claude import analyse_story, filter_ai_tech_story
-from ai.followup import ensure_preset_follow_up_buttons
+from ai.budget import check_budget_alerts
+from ai.claude import filter_ai_tech_story, quick_summarise_story
 from ai.story_topics import assign_story_topics
 from bot.fetch_eta import format_empty_period_message
 from bot.periods import breaking_header, digest_header, period_limit, period_window
@@ -54,24 +53,8 @@ async def _enrich_saved_story(
     item: RawStory,
     analysis: dict[str, Any],
 ) -> None:
-    try:
-        buttons = await ensure_preset_follow_up_buttons(
-            client,
-            headline=item.headline,
-            source_name=item.source_name,
-            entities_raw=list(analysis.get("entities") or []),
-            summary=str(analysis.get("summary", "")),
-            db=db,
-            cfg=cfg,
-        )
-        if buttons:
-            await asyncio.to_thread(db.set_follow_up_buttons, story_id, buttons)
-    except Exception:
-        logger.exception(
-            "Follow-up buttons failed for story %s (%s)",
-            story_id,
-            item.headline[:80],
-        )
+    # Follow-up question buttons are written when the story is first
+    # opened (bot.messaging.send_story_card), not here, to save cost.
     try:
         topic_slugs = await assign_story_topics(
             client,
@@ -93,7 +76,6 @@ async def _process_story_with_limit(
     item: RawStory,
     db: Database,
     cfg: Config,
-    analysis_model: str,
     jargon_level: str,
     progress: FetchProgress | None,
     app: Application,
@@ -121,13 +103,14 @@ async def _process_story_with_limit(
             if not is_ai:
                 await asyncio.to_thread(db.mark_url_rejected, item.url)
                 return None
-            analysis = await analyse_story(
+            # Cheap pass only (summary, importance, entities). The full
+            # analysis is written the first time the story is opened.
+            analysis = await quick_summarise_story(
                 client,
                 headline=item.headline,
                 source_name=item.source_name,
                 url=item.url,
                 snippet=item.summary_snippet,
-                analysis_model=analysis_model,
                 db=db,
                 cfg=cfg,
                 jargon_level=jargon_level,
@@ -161,6 +144,7 @@ async def _process_story_with_limit(
                 seen=first_run,
                 credible_outlets=credible_outlets,
                 social_sources=social_sources,
+                analysis_done=False,
             )
             await asyncio.to_thread(
                 db.refresh_story_verification,
@@ -391,7 +375,6 @@ async def _run_fetch_cycle(app: Application) -> None:
             "analysis_tasks_done": 0,
         }
 
-        analysis_model = await effective_analysis_model(db, cfg)
         jargon_level = db.get_jargon_level()
         progress.begin_analysis(len(candidates))
         sem = asyncio.Semaphore(CLAUDE_CONCURRENCY)
@@ -403,7 +386,6 @@ async def _run_fetch_cycle(app: Application) -> None:
                     item,
                     db,
                     cfg,
-                    analysis_model,
                     jargon_level,
                     progress,
                     app,

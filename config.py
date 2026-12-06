@@ -9,8 +9,8 @@ load_dotenv(_ROOT / ".env")
 
 # USD per 1M tokens (update when Anthropic prices change)
 CLAUDE_PRICE_PER_MILLION: dict[str, tuple[float, float]] = {
-    "claude-haiku-5-5": (1.0, 5.0),
-    "claude-sonnet-5-5": (3.0, 15.0),
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.0, 10.0),
 }
 
 TAVILY_COST_PER_SEARCH_USD = 0.008
@@ -44,6 +44,7 @@ class Config:
     db_path: str
     sources_path: str
     monthly_budget_usd: float
+    daily_budget_usd: float
     tavily_monthly_credits: int
     bitly_token: str
 
@@ -97,7 +98,7 @@ def parse_weekly_report_time(raw: str) -> tuple[tuple[int, ...], int, int]:
 
 
 def estimate_claude_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
-    prices = CLAUDE_PRICE_PER_MILLION.get(model, (3.0, 15.0))
+    prices = CLAUDE_PRICE_PER_MILLION.get(model, (2.0, 10.0))
     return (input_tokens * prices[0] + output_tokens * prices[1]) / 1_000_000
 
 
@@ -110,14 +111,15 @@ def load_config() -> Config:
         youtube_api_key=_opt("YOUTUBE_API_KEY"),
         gnews_api_key=_opt("GNEWS_API_KEY"),
         timezone=_opt("TIMEZONE", "Asia/Singapore"),
-        fetch_every_minutes=int(_opt("FETCH_EVERY_MINUTES", "20")),
+        fetch_every_minutes=int(_opt("FETCH_EVERY_MINUTES", "120")),
         quiet_hours=_opt("QUIET_HOURS", "00:00-07:00"),
         digest_time=_opt("DIGEST_TIME", "07:30"),
         evening_digest_time=_opt("EVENING_DIGEST_TIME", "18:00"),
         weekly_report_time=_opt("WEEKLY_REPORT_TIME", "SUN 20:00"),
         db_path=_opt("DB_PATH", "news.db"),
         sources_path=str(_ROOT / "sources.yaml"),
-        monthly_budget_usd=float(_opt("MONTHLY_BUDGET_USD", "15")),
+        monthly_budget_usd=float(_opt("MONTHLY_BUDGET_USD", "9")),
+        daily_budget_usd=float(_opt("DAILY_BUDGET_USD", "0.50")),
         tavily_monthly_credits=int(_opt("TAVILY_MONTHLY_CREDITS", "1000")),
         bitly_token=_opt("BITLY_TOKEN"),
     )

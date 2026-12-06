@@ -35,13 +35,14 @@ The app creates the parent directory if it does not exist.
 | `DB_PATH` | `news.db` | SQLite file path (use volume on Railway) |
 | `TAVILY_API_KEY` | empty | Web search for thin articles |
 | `TIMEZONE` | `Asia/Singapore` | Digest and quiet hours |
-| `FETCH_EVERY_MINUTES` | `20` | RSS fetch interval |
+| `FETCH_EVERY_MINUTES` | `120` | RSS fetch interval |
 | `QUIET_HOURS` | `00:00-07:00` | No fetching or instant alerts; catch-up fetch when they end |
 | `DIGEST_TIME` | `07:30` | Morning digest (local time) |
 | `EVENING_DIGEST_TIME` | `18:00` | Evening digest (local time) |
 | `WEEKLY_REPORT_TIME` | `SUN 20:00` | Auto `/week` report (day + time, local) |
 | `TAVILY_MONTHLY_CREDITS` | `1000` | Tavily search credits per month (question answers only) |
-| `MONTHLY_BUDGET_USD` | `15` | Budget alerts |
+| `MONTHLY_BUDGET_USD` | `9` | Budget alerts; above it, story analysis uses the lighter model |
+| `DAILY_BUDGET_USD` | `0.50` | Above it, story analysis uses the lighter model until midnight |
 | `YOUTUBE_API_KEY` | empty | Reserved |
 | `GNEWS_API_KEY` | empty | Reserved |
 

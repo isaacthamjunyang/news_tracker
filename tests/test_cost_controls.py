@@ -1,0 +1,158 @@
+"""Cost controls: lazy full analysis, daily cap, model prices."""
+
+import asyncio
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from config import estimate_claude_cost_usd
+from db.models import Database
+
+
+class _TempDb(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.db = Database(os.path.join(self._dir.name, "t.db"))
+
+    def tearDown(self):
+        self._dir.cleanup()
+
+    def _quick_story(self) -> int:
+        return self.db.insert_story(
+            url="https://a/1",
+            headline="Lab releases a new reasoning model",
+            source_name="Src",
+            published_at=None,
+            analysis={"summary": "Short summary.", "importance": 8, "entities": []},
+            analysis_done=False,
+        )
+
+
+class LazyAnalysisTests(_TempDb):
+    def test_quick_story_waits_for_full_analysis(self):
+        story = self.db.get_story(self._quick_story())
+        self.assertFalse(story.analysis_done)
+        self.assertEqual(story.why_it_matters, "")
+        self.assertEqual(story.importance, 8)
+
+    def test_old_stories_count_as_analysed(self):
+        sid = self.db.insert_story(
+            url="https://a/2",
+            headline="Older story",
+            source_name="Src",
+            published_at=None,
+            analysis={"summary": "s", "why_it_matters": "w", "importance": 5},
+        )
+        self.assertTrue(self.db.get_story(sid).analysis_done)
+
+    def test_full_analysis_is_saved_and_keeps_ranking(self):
+        sid = self._quick_story()
+        self.db.save_full_analysis(
+            sid,
+            {
+                "summary": "Better summary.",
+                "why_it_matters": "Thesis here.",
+                "historical_parallels": "",
+                "importance": 2,
+                "hype": 3,
+                "entities": [],
+            },
+        )
+        story = self.db.get_story(sid)
+        self.assertTrue(story.analysis_done)
+        self.assertEqual(story.summary, "Better summary.")
+        self.assertEqual(story.why_it_matters, "Thesis here.")
+        self.assertEqual(story.importance, 8)  # ranking stays from fetch time
+
+    def test_card_tap_writes_analysis_once(self):
+        from bot import messaging
+
+        sid = self._quick_story()
+        calls = []
+
+        async def fake_analyse(*_a, **_k):
+            calls.append(1)
+            return {"summary": "Full.", "why_it_matters": "Why.", "entities": []}
+
+        app = SimpleNamespace(
+            bot_data={
+                "db": self.db,
+                "config": SimpleNamespace(
+                    timezone="Asia/Singapore",
+                    monthly_budget_usd=9,
+                    daily_budget_usd=0.5,
+                    telegram_chat_id=1,
+                ),
+                "anthropic": object(),
+            }
+        )
+
+        async def run():
+            with mock.patch("ai.claude.analyse_story", fake_analyse):
+                story = self.db.get_story(sid)
+                first = await messaging.ensure_full_analysis(app, story)
+                second = await messaging.ensure_full_analysis(app, story)
+            return first, second
+
+        first, second = asyncio.run(run())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(first.why_it_matters, "Why.")
+        self.assertTrue(second.analysis_done)
+
+
+class DailyCapTests(_TempDb):
+    def test_daily_cap_switches_to_lighter_model(self):
+        from ai.budget import effective_analysis_model
+        from ai.claude import ANALYSIS_MODEL, FILTER_MODEL
+
+        cfg = SimpleNamespace(
+            timezone="Asia/Singapore", monthly_budget_usd=9, daily_budget_usd=0.5
+        )
+        self.assertEqual(
+            asyncio.run(effective_analysis_model(self.db, cfg)), ANALYSIS_MODEL
+        )
+        self.db.log_usage(
+            service="claude",
+            model=ANALYSIS_MODEL,
+            input_tokens=0,
+            output_tokens=0,
+            cost_usd=0.6,
+            tz_name="Asia/Singapore",
+        )
+        self.assertEqual(
+            asyncio.run(effective_analysis_model(self.db, cfg)), FILTER_MODEL
+        )
+
+
+class RepriceTests(_TempDb):
+    def test_old_costs_are_recomputed_once(self):
+        with self.db._conn() as conn:
+            conn.execute(
+                "INSERT INTO usage_log (created_at, month_key, service, model, "
+                "input_tokens, output_tokens, cost_usd) VALUES "
+                "('2026-12-01T00:00:00+00:00', '2026-12', 'claude', "
+                "'claude-haiku-5-5', 1000000, 0, 1.0)"
+            )
+            conn.execute(
+                "DELETE FROM settings WHERE key = 'usage_costs_repriced_v1'"
+            )
+        db2 = Database(str(self.db.path))
+        with db2._conn() as conn:
+            cost = conn.execute("SELECT cost_usd FROM usage_log").fetchone()[0]
+        self.assertAlmostEqual(cost, 0.10)
+
+
+class PriceTests(unittest.TestCase):
+    def test_current_prices(self):
+        self.assertAlmostEqual(
+            estimate_claude_cost_usd("claude-haiku-5-5", 1_000_000, 1_000_000), 0.60
+        )
+        self.assertAlmostEqual(
+            estimate_claude_cost_usd("claude-sonnet-5-5", 1_000_000, 1_000_000), 12.0
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

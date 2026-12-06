@@ -28,6 +28,10 @@ async def effective_analysis_model(db: Database, cfg: Config) -> str:
         db.set_setting(f"force_haiku_{mk}", "1")
         db.set_setting("force_haiku_analysis", "1")
         return FILTER_MODEL
+    # Daily cap: one busy day can't use up the month. Resets at midnight.
+    daily = float(getattr(cfg, "daily_budget_usd", 0) or 0)
+    if daily > 0 and db.usage_today_total(cfg.timezone) >= daily:
+        return FILTER_MODEL
     return ANALYSIS_MODEL
 
 

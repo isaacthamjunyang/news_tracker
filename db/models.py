@@ -58,6 +58,8 @@ class Story:
     queued: bool
     created_at: str
     headline_emoji: str | None = None
+    # False until the full analysis is written (on first open of the story).
+    analysis_done: bool = True
 
 
 class Database:
@@ -209,6 +211,8 @@ class Database:
                 ("is_geopolitical", "INTEGER NOT NULL DEFAULT 0"),
                 ("follow_up_buttons", "TEXT"),
                 ("headline_emoji", "TEXT"),
+                # Stories saved before lazy analysis already have it: default 1.
+                ("analysis_done", "INTEGER NOT NULL DEFAULT 1"),
             ]
             for name, ddl in adds:
                 if name not in cols:
@@ -231,6 +235,26 @@ class Database:
                 conn.execute(
                     "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                     ("follow_up_buttons_cleared_v4", "1"),
+                )
+            # Claude costs were logged with out-of-date prices (too high).
+            # Recompute them once from the stored token counts.
+            repriced = conn.execute(
+                "SELECT value FROM settings WHERE key = ?",
+                ("usage_costs_repriced_v1",),
+            ).fetchone()
+            if not repriced:
+                from config import CLAUDE_PRICE_PER_MILLION
+
+                for model, (inp, out) in CLAUDE_PRICE_PER_MILLION.items():
+                    conn.execute(
+                        "UPDATE usage_log SET cost_usd = "
+                        "(input_tokens * ? + output_tokens * ?) / 1000000.0 "
+                        "WHERE service = 'claude' AND model = ?",
+                        (inp, out, model),
+                    )
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                    ("usage_costs_repriced_v1", "1"),
                 )
             cleared5 = conn.execute(
                 "SELECT value FROM settings WHERE key = ?",
@@ -807,6 +831,7 @@ class Database:
         seen: bool = False,
         credible_outlets: list[str] | None = None,
         social_sources: list[str] | None = None,
+        analysis_done: bool = True,
     ) -> int:
         from news.headline_clean import clean_headline
 
@@ -840,8 +865,9 @@ class Database:
                     summary, why_it_matters, historical_parallels, cover_image_url,
                     key_terms, hype, hype_reason, myth_vs_fact, sg_angle, importance,
                     verification_status, reliability_score, reliability_reason,
-                    is_geopolitical, seen, headline_emoji, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    is_geopolitical, seen, headline_emoji, created_at,
+                    analysis_done
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     url,
@@ -865,6 +891,7 @@ class Database:
                     1 if seen else 0,
                     (headline_emoji or "").strip() or None,
                     now,
+                    1 if analysis_done else 0,
                 ),
             )
             story_id = cur.lastrowid
@@ -911,7 +938,60 @@ class Database:
             headline_emoji=(
                 row["headline_emoji"] if "headline_emoji" in keys else None
             ),
+            analysis_done=(
+                bool(row["analysis_done"]) if "analysis_done" in keys else True
+            ),
         )
+
+    def save_full_analysis(self, story_id: int, analysis: dict[str, Any]) -> None:
+        """Store the full analysis written when a story is first opened.
+
+        Importance (and so ranking and alerts) stays as set at fetch time.
+        """
+        myth = analysis.get("myth_vs_fact")
+        why = analysis.get("why_it_matters", "")
+        if isinstance(why, list):
+            why = "\n\n".join(str(p) for p in why)
+        parallels = analysis.get("historical_parallels", "")
+        if isinstance(parallels, list):
+            parallels = "\n\n".join(str(p) for p in parallels)
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT headline, summary, is_geopolitical FROM stories WHERE id = ?",
+                (story_id,),
+            ).fetchone()
+            if not row:
+                return
+            summary = (analysis.get("summary") or "").strip() or row["summary"]
+            geo = (
+                bool(row["is_geopolitical"])
+                or bool(analysis.get("is_geopolitical", False))
+                or is_geopolitical_text(
+                    row["headline"], summary, str(why), analysis.get("sg_angle") or ""
+                )
+            )
+            conn.execute(
+                """
+                UPDATE stories SET
+                    summary = ?, why_it_matters = ?, historical_parallels = ?,
+                    key_terms = ?, hype = ?, hype_reason = ?, myth_vs_fact = ?,
+                    sg_angle = ?, is_geopolitical = ?, analysis_done = 1
+                WHERE id = ?
+                """,
+                (
+                    summary,
+                    str(why),
+                    str(parallels),
+                    json.dumps(analysis.get("key_terms", [])),
+                    int(analysis.get("hype", 1)),
+                    analysis.get("hype_reason", ""),
+                    json.dumps(myth) if myth else None,
+                    analysis.get("sg_angle"),
+                    1 if geo else 0,
+                    story_id,
+                ),
+            )
+        self.attach_entities(story_id, list(analysis.get("entities") or [])[:4])
 
     def get_story(self, story_id: int) -> Story | None:
         with self._conn() as conn:
