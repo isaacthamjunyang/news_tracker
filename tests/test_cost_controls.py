@@ -279,3 +279,43 @@ class ShortHeadlineRetryTests(ShortHeadlineTests):
         with mock.patch.object(claude, "_call_text", fake_text):
             got = asyncio.run(claude.shorten_headline(object(), self.LONG))
         self.assertEqual(got, "Anthropic closes its IPO")
+
+
+class EmptyButtonsTests(_TempDb):
+    def test_no_buttons_result_is_not_rewritten_each_open(self):
+        from bot import messaging
+
+        sid = self._quick_story()
+        app = SimpleNamespace(
+            bot_data={"db": self.db, "config": SimpleNamespace(), "anthropic": object()}
+        )
+        gen = mock.AsyncMock(return_value=[])
+
+        async def run():
+            with mock.patch.object(messaging, "ensure_preset_follow_up_buttons", gen):
+                story = self.db.get_story(sid)
+                await messaging.ensure_follow_up_buttons(app, story)
+                await messaging.ensure_follow_up_buttons(app, story)
+
+        asyncio.run(run())
+        self.assertEqual(gen.await_count, 1)
+
+    def test_long_saved_questions_are_rewritten(self):
+        from bot import messaging
+
+        sid = self._quick_story()
+        long_q = "What does the concurrent private placement mean for investors?"
+        self.db.set_follow_up_buttons(sid, [{"label": long_q, "question": long_q}])
+        app = SimpleNamespace(
+            bot_data={"db": self.db, "config": SimpleNamespace(), "anthropic": object()}
+        )
+        short = [{"label": "Who bought the shares?", "question": "Who bought the shares?"}]
+        gen = mock.AsyncMock(return_value=short)
+
+        async def run():
+            with mock.patch.object(messaging, "ensure_preset_follow_up_buttons", gen):
+                return await messaging.ensure_follow_up_buttons(
+                    app, self.db.get_story(sid)
+                )
+
+        self.assertEqual(asyncio.run(run()), short)

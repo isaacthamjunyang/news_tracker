@@ -37,8 +37,12 @@ async def ensure_follow_up_buttons(app: Application, story: Story) -> list[dict[
 async def _ensure_follow_up_buttons(app: Application, story: Story) -> list[dict[str, str]]:
     db: Database = app.bot_data["db"]
     cached = db.get_follow_up_buttons(story.id)
-    # Questions saved before the phone-width limit are rewritten.
-    if cached and all(len(b.get("label", "")) <= LABEL_MAX for b in cached):
+    # Saved questions are reused, even an empty set, so a story whose
+    # questions all failed checks isn't rewritten (and paid for) on every
+    # open. Questions saved before the phone-width limit are rewritten.
+    if db.follow_up_buttons_saved(story.id) and all(
+        len(b.get("label", "")) <= LABEL_MAX for b in cached
+    ):
         return cached[:MAX_BUTTONS]
     client = app.bot_data.get("anthropic")
     cfg = app.bot_data["config"]
@@ -60,9 +64,8 @@ async def _ensure_follow_up_buttons(app: Application, story: Story) -> list[dict
         db=db,
         cfg=cfg,
     )
-    if buttons:
-        await asyncio.to_thread(db.set_follow_up_buttons, story.id, buttons)
-    else:
+    await asyncio.to_thread(db.set_follow_up_buttons, story.id, buttons)
+    if not buttons:
         logger.warning("Story %s has no follow-up buttons that passed checks", story.id)
     return buttons
 

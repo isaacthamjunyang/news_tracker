@@ -674,6 +674,7 @@ HEADLINE_SHORT_MAX = 80
 
 SHORT_HEADLINE_USER = f"""Rewrite this news headline in at most {HEADLINE_SHORT_MAX} characters.
 Keep the key facts (who did what). Plain news style, no quotes, no ending full stop.
+Use sentence case: capitalise only the first word and proper names (e.g. "Anthropic closes its IPO and private placement"), not every word.
 Do not add facts that are not in the headline.
 
 Headline: {{headline}}

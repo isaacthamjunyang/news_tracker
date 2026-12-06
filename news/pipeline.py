@@ -89,7 +89,11 @@ async def _shorten_if_long(
     from news.headline_clean import clean_headline
 
     headline = clean_headline(headline)
-    if not client or len(headline) <= HEADLINE_TOO_LONG:
+    if len(headline) <= HEADLINE_TOO_LONG:
+        # Short enough: mark it so the backlog query doesn't pick it again.
+        await asyncio.to_thread(db.set_short_headline, story_id, "")
+        return
+    if not client:
         return
     try:
         short = await shorten_headline(client, headline, db=db, cfg=cfg)
@@ -110,8 +114,13 @@ async def _shorten_saved_headlines(
         HEADLINE_TOO_LONG,
         SHORTEN_BACKLOG_PER_CYCLE,
     )
-    for story in stories:
-        await _shorten_if_long(client, db, cfg, story.id, story.headline)
+    sem = asyncio.Semaphore(CLAUDE_CONCURRENCY)
+
+    async def one(story: Story) -> None:
+        async with sem:
+            await _shorten_if_long(client, db, cfg, story.id, story.headline)
+
+    await asyncio.gather(*(one(s) for s in stories))
 
 
 async def _process_story_with_limit(

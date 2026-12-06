@@ -303,6 +303,15 @@ class Database:
                     "INSERT OR REPLACE INTO settings (key, value) "
                     "VALUES ('short_headline_retry_v1', '1')"
                 )
+            # v2: short headlines were in Title Case; rewrite in sentence case.
+            if not conn.execute(
+                "SELECT value FROM settings WHERE key = 'short_headline_retry_v2'"
+            ).fetchone():
+                conn.execute("UPDATE stories SET short_headline = NULL")
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) "
+                    "VALUES ('short_headline_retry_v2', '1')"
+                )
             # v8: questions shortened to fit a phone; rewrite on next open.
             cleared8 = conn.execute(
                 "SELECT value FROM settings WHERE key = ?",
@@ -832,6 +841,14 @@ class Database:
                     {"label": str(item["label"]), "question": str(item["question"])}
                 )
         return out[:8]
+
+    def follow_up_buttons_saved(self, story_id: int) -> bool:
+        """True once questions were written for the story (even if none passed)."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT follow_up_buttons FROM stories WHERE id = ?", (story_id,)
+            ).fetchone()
+        return bool(row) and row["follow_up_buttons"] is not None
 
     def set_follow_up_buttons(
         self, story_id: int, buttons: list[dict[str, str]]
