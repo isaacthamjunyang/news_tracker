@@ -292,6 +292,17 @@ class Database:
                     "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                     ("follow_up_buttons_cleared_v7", "1"),
                 )
+            # Retry headlines whose first shortening attempt gave up.
+            if not conn.execute(
+                "SELECT value FROM settings WHERE key = 'short_headline_retry_v1'"
+            ).fetchone():
+                conn.execute(
+                    "UPDATE stories SET short_headline = NULL WHERE short_headline = ''"
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) "
+                    "VALUES ('short_headline_retry_v1', '1')"
+                )
             # v8: questions shortened to fit a phone; rewrite on next open.
             cleared8 = conn.execute(
                 "SELECT value FROM settings WHERE key = ?",

@@ -688,20 +688,33 @@ async def shorten_headline(
     db: Database | None = None,
     cfg: Config | None = None,
 ) -> str | None:
-    """A shorter display headline, or None if the rewrite isn't usable."""
-    text = await _call_text(
-        client,
-        model=FILTER_MODEL,
-        system="You write short, accurate news headlines. Plain text only.",
-        user=SHORT_HEADLINE_USER.format(headline=headline),
-        max_tokens=100,
-        db=db,
-        cfg=cfg,
-    )
-    short = " ".join((text or "").split()).strip().strip('"').rstrip(".").strip()
-    if not short or len(short) > HEADLINE_SHORT_MAX or len(short) >= len(headline):
-        return None
-    return short
+    """A shorter display headline.
+
+    Returns None if Claude could not be reached (try again later), or ""
+    if no usable rewrite came back (keep the original headline).
+    """
+    limit = HEADLINE_SHORT_MAX
+    for _ in range(2):
+        text = await _call_text(
+            client,
+            model=FILTER_MODEL,
+            system="You write short, accurate news headlines. Plain text only.",
+            user=SHORT_HEADLINE_USER.replace(
+                str(HEADLINE_SHORT_MAX), str(limit)
+            ).format(headline=headline),
+            max_tokens=100,
+            db=db,
+            cfg=cfg,
+        )
+        if text is None:
+            return None
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        short = " ".join((lines[0] if lines else "").split())
+        short = short.strip().strip('"“”').rstrip(".").strip()
+        if short and len(short) <= HEADLINE_TOO_LONG and len(short) < len(headline):
+            return short
+        limit = 65  # ask for a tighter rewrite on the second try
+    return ""
 
 
 QUICK_SUMMARY_USER = f"""Headline: {{headline}}

@@ -76,7 +76,7 @@ async def _enrich_saved_story(
         )
 
 
-SHORTEN_BACKLOG_PER_CYCLE = 30
+SHORTEN_BACKLOG_PER_CYCLE = 200
 
 
 async def _shorten_if_long(
@@ -93,8 +93,10 @@ async def _shorten_if_long(
         return
     try:
         short = await shorten_headline(client, headline, db=db, cfg=cfg)
+        if short is None:
+            return  # Claude unreachable: try again next fetch.
         # "" means "tried, keep the original", so it isn't retried forever.
-        await asyncio.to_thread(db.set_short_headline, story_id, short or "")
+        await asyncio.to_thread(db.set_short_headline, story_id, short)
     except Exception:
         logger.exception("Headline shortening failed for story %s", story_id)
 

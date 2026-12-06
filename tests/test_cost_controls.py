@@ -250,3 +250,32 @@ class ShortHeadlineTests(unittest.TestCase):
         self.assertEqual(
             self.db.get_story(self.sid).short_headline, "Anthropic closes its IPO"
         )
+
+
+class ShortHeadlineRetryTests(ShortHeadlineTests):
+    def test_unreachable_claude_is_retried_later(self):
+        from news import pipeline
+
+        async def down(_client, _headline, **_k):
+            return None
+
+        async def run():
+            with mock.patch.object(pipeline, "shorten_headline", down):
+                await pipeline._shorten_saved_headlines(
+                    object(), self.db, SimpleNamespace(timezone="Asia/Singapore")
+                )
+
+        asyncio.run(run())
+        self.assertIsNone(self.db.get_story(self.sid).short_headline)
+
+    def test_too_long_rewrite_is_retried_tighter(self):
+        from ai import claude
+
+        replies = iter(["x" * 120, "Anthropic closes its IPO"])
+
+        async def fake_text(*_a, **_k):
+            return next(replies)
+
+        with mock.patch.object(claude, "_call_text", fake_text):
+            got = asyncio.run(claude.shorten_headline(object(), self.LONG))
+        self.assertEqual(got, "Anthropic closes its IPO")
