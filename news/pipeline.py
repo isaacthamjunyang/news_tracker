@@ -253,9 +253,12 @@ def _drop_paywalled(db: Database, raw_items: list[RawStory]) -> list[RawStory]:
     from concurrent.futures import ThreadPoolExecutor
 
     known = db.known_or_rejected_urls([i.url for i in to_check])
-    urls = sorted({i.url for i in to_check} - known)
+    strict = {i.url: i.free_only == "strict" for i in to_check if i.url not in known}
+    urls = sorted(strict)
     with ThreadPoolExecutor(max_workers=6) as pool:
-        verdicts = dict(zip(urls, pool.map(is_free_article, urls)))
+        verdicts = dict(
+            zip(urls, pool.map(is_free_article, urls, [strict[u] for u in urls]))
+        )
     drop: set[str] = set()
     for url, free in verdicts.items():
         if free is None:

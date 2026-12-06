@@ -45,10 +45,10 @@ def fetch_article_text(url: str, max_chars: int = 6000) -> str:
 _FREE_FLAG = re.compile(r'"isAccessibleForFree"\s*:\s*"?(true|false)', re.IGNORECASE)
 
 
-def is_free_article(url: str) -> bool | None:
-    """False if the page marks itself as paywalled (isAccessibleForFree
-    false), True otherwise. None if the page could not be loaded (try later).
-    ST and SCMP mark every article; The Decoder and e27 mark only paid ones."""
+def is_free_article(url: str, strict: bool = False) -> bool | None:
+    """Whether the page is free to read, from its isAccessibleForFree mark.
+    A page with no mark counts as free, or as paid when strict. None if the
+    page could not be loaded (try later)."""
     try:
         with httpx.Client(
             headers={"User-Agent": USER_AGENT},
@@ -62,4 +62,6 @@ def is_free_article(url: str) -> bool | None:
         logger.debug("Paywall check failed for %s", url, exc_info=True)
         return None
     m = _FREE_FLAG.search(html)
-    return not (m and m.group(1).lower() == "false")
+    if not m:
+        return not strict
+    return m.group(1).lower() == "true"

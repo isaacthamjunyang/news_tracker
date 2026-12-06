@@ -486,15 +486,15 @@ class PaywallFilterTests(unittest.TestCase):
         from news import pipeline
 
         items = [
-            RawStory("https://st/free", "Free", "Straits Times World", None, None, free_only=True),
-            RawStory("https://st/paid", "Paid", "Straits Times World", None, None, free_only=True),
-            RawStory("https://st/down", "Down", "Straits Times World", None, None, free_only=True),
+            RawStory("https://st/free", "Free", "Straits Times World", None, None, free_only="true"),
+            RawStory("https://st/paid", "Paid", "Straits Times World", None, None, free_only="true"),
+            RawStory("https://st/down", "Down", "Straits Times World", None, None, free_only="true"),
             RawStory("https://verge/1", "Other", "The Verge AI", None, None),
         ]
         db = mock.Mock()
         db.known_or_rejected_urls.return_value = set()
         answers = {"https://st/free": True, "https://st/paid": False, "https://st/down": None}
-        with mock.patch("news.article_text.is_free_article", side_effect=answers.get):
+        with mock.patch("news.article_text.is_free_article", side_effect=lambda u, strict=False: answers[u]):
             kept = pipeline._drop_paywalled(db, items)
         self.assertEqual([i.url for i in kept], ["https://st/free", "https://verge/1"])
         db.mark_url_rejected.assert_called_once_with("https://st/paid")
@@ -525,3 +525,24 @@ class AnswerBudgetTests(unittest.TestCase):
                 )
             )
         self.assertEqual(seen, [claude.FILTER_MODEL])
+
+
+class StrictPaywallTests(unittest.TestCase):
+    def _check(self, html, strict):
+        from unittest import mock
+
+        from news import article_text
+
+        resp = mock.Mock(text=html)
+        client = mock.MagicMock()
+        client.__enter__.return_value.get.return_value = resp
+        with mock.patch.object(article_text.httpx, "Client", return_value=client):
+            return article_text.is_free_article("https://x/1", strict=strict)
+
+    def test_unmarked_page_is_paid_only_when_strict(self):
+        self.assertTrue(self._check("<p>SCMP Plus</p>", strict=False))
+        self.assertFalse(self._check("<p>SCMP Plus</p>", strict=True))
+
+    def test_marks_are_read_in_any_case(self):
+        self.assertTrue(self._check('"isAccessibleForFree":"True"', strict=True))
+        self.assertFalse(self._check('"isAccessibleForFree":false', strict=False))

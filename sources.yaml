@@ -53,20 +53,22 @@ rss:
   - name: CNA Technology
     url: https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6936
     region: Singapore
-  # ST has no tech feed. Its Singapore and World feeds are checked by the AI
-  # filter, and free_only keeps just the stories ST marks free to read.
+  # free_only: strict keeps only stories the page marks free (ST, SCMP mark
+  # every story; SCMP Plus pages carry no mark, so they are skipped).
+  # free_only: true skips only stories marked paid (The Decoder, e27).
+  # ST has no tech feed; the AI check filters its Singapore and World feeds.
   - name: Straits Times Singapore
     url: https://www.straitstimes.com/news/singapore/rss.xml
     region: Singapore
-    free_only: true
+    free_only: strict
   - name: Straits Times World
     url: https://www.straitstimes.com/news/world/rss.xml
     region: Singapore
-    free_only: true
+    free_only: strict
   - name: SCMP Tech
     url: https://www.scmp.com/rss/36/feed
     region: China
-    free_only: true
+    free_only: strict
   - name: e27
     url: https://e27.co/feed/
     region: Singapore

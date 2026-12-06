@@ -319,6 +319,19 @@ class Database:
                 "UPDATE stories SET cover_image_url = NULL "
                 "WHERE url LIKE '%news.google.com%'"
             )
+            # SCMP Plus stories got through the first paywall check: remove
+            # saved SCMP links once; free ones are fetched again.
+            if not conn.execute(
+                "SELECT 1 FROM settings WHERE key = 'scmp_plus_cleanup_v1'"
+            ).fetchone():
+                ids = "SELECT id FROM stories WHERE url LIKE '%scmp.com/%'"
+                for table in ("story_sources", "story_entities", "story_topic_links"):
+                    conn.execute(f"DELETE FROM {table} WHERE story_id IN ({ids})")
+                conn.execute("DELETE FROM story_sources WHERE source_url LIKE '%scmp.com/%'")
+                conn.execute("DELETE FROM stories WHERE url LIKE '%scmp.com/%'")
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('scmp_plus_cleanup_v1', '1')"
+                )
             # Digest lines were saved cut off mid-sentence; write them again.
             if not conn.execute(
                 "SELECT 1 FROM settings WHERE key = 'period_brief_reset_v1'"
