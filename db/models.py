@@ -60,6 +60,8 @@ class Story:
     headline_emoji: str | None = None
     # False until the full analysis is written (on first open of the story).
     analysis_done: bool = True
+    # Shorter headline to show when the original is too long.
+    short_headline: str | None = None
 
 
 class Database:
@@ -213,6 +215,7 @@ class Database:
                 ("headline_emoji", "TEXT"),
                 # Stories saved before lazy analysis already have it: default 1.
                 ("analysis_done", "INTEGER NOT NULL DEFAULT 1"),
+                ("short_headline", "TEXT"),
             ]
             for name, ddl in adds:
                 if name not in cols:
@@ -952,7 +955,29 @@ class Database:
             analysis_done=(
                 bool(row["analysis_done"]) if "analysis_done" in keys else True
             ),
+            short_headline=(
+                row["short_headline"] if "short_headline" in keys else None
+            ),
         )
+
+    def set_short_headline(self, story_id: int, short: str) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE stories SET short_headline = ? WHERE id = ?",
+                (short, story_id),
+            )
+
+    def stories_needing_short_headline(
+        self, min_chars: int, limit: int
+    ) -> list[Story]:
+        """Newest stories whose headline is too long and not yet shortened."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM stories WHERE short_headline IS NULL "
+                "AND LENGTH(headline) > ? ORDER BY id DESC LIMIT ?",
+                (min_chars, limit),
+            ).fetchall()
+            return [self._row_to_story(r) for r in rows]
 
     def save_full_analysis(self, story_id: int, analysis: dict[str, Any]) -> None:
         """Store the full analysis written when a story is first opened.

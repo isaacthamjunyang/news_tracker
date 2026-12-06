@@ -669,6 +669,41 @@ async def filter_ai_tech_story(
     return bool(data.get("is_ai_tech", False))
 
 
+HEADLINE_TOO_LONG = 90  # characters; longer headlines get a short version
+HEADLINE_SHORT_MAX = 80
+
+SHORT_HEADLINE_USER = f"""Rewrite this news headline in at most {HEADLINE_SHORT_MAX} characters.
+Keep the key facts (who did what). Plain news style, no quotes, no ending full stop.
+Do not add facts that are not in the headline.
+
+Headline: {{headline}}
+
+Reply with the new headline only."""
+
+
+async def shorten_headline(
+    client: AsyncAnthropic,
+    headline: str,
+    *,
+    db: Database | None = None,
+    cfg: Config | None = None,
+) -> str | None:
+    """A shorter display headline, or None if the rewrite isn't usable."""
+    text = await _call_text(
+        client,
+        model=FILTER_MODEL,
+        system="You write short, accurate news headlines. Plain text only.",
+        user=SHORT_HEADLINE_USER.format(headline=headline),
+        max_tokens=100,
+        db=db,
+        cfg=cfg,
+    )
+    short = " ".join((text or "").split()).strip().strip('"').rstrip(".").strip()
+    if not short or len(short) > HEADLINE_SHORT_MAX or len(short) >= len(headline):
+        return None
+    return short
+
+
 QUICK_SUMMARY_USER = f"""Headline: {{headline}}
 Source: {{source_name}}
 Article URL: {{url}}

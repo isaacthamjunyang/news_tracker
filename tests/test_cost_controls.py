@@ -198,3 +198,55 @@ class PhoneButtonTests(unittest.TestCase):
         btns = [{"label": q, "question": q} for q in ("Who is Huang?", "Why now?", "What next?")]
         kb = followup_keyboard(1, btns, show_background=True)
         self.assertEqual([len(r) for r in kb.inline_keyboard], [1, 1, 1, 1])
+
+
+class ShortHeadlineTests(unittest.TestCase):
+    LONG = (
+        "Anthropic announces closing of initial public offering, including full "
+        "exercise of underwriters' option to purchase additional shares, and "
+        "closing of concurrent private placement"
+    )
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.db = Database(os.path.join(self._dir.name, "t.db"))
+        self.sid = self.db.insert_story(
+            url="https://a/ipo",
+            headline=self.LONG,
+            source_name="Anthropic",
+            published_at=None,
+            analysis={"summary": "s", "importance": 9},
+        )
+
+    def tearDown(self):
+        self._dir.cleanup()
+
+    def test_card_shows_short_headline(self):
+        from bot.cards import display_headline
+
+        self.assertEqual(display_headline(self.db.get_story(self.sid)), self.LONG)
+        self.db.set_short_headline(self.sid, "Anthropic closes its IPO")
+        self.assertEqual(
+            display_headline(self.db.get_story(self.sid)), "Anthropic closes its IPO"
+        )
+
+    def test_backlog_is_shortened_once(self):
+        from news import pipeline
+
+        calls = []
+
+        async def fake_shorten(_client, headline, **_k):
+            calls.append(headline)
+            return "Anthropic closes its IPO"
+
+        async def run():
+            with mock.patch.object(pipeline, "shorten_headline", fake_shorten):
+                cfg = SimpleNamespace(timezone="Asia/Singapore")
+                await pipeline._shorten_saved_headlines(object(), self.db, cfg)
+                await pipeline._shorten_saved_headlines(object(), self.db, cfg)
+
+        asyncio.run(run())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            self.db.get_story(self.sid).short_headline, "Anthropic closes its IPO"
+        )

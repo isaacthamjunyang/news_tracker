@@ -48,7 +48,8 @@ def _fmt_date(iso: str | None, tz_name: str) -> str:
 
 
 def display_headline(story: Story) -> str:
-    return clean_headline(story.headline)
+    short = (getattr(story, "short_headline", None) or "").strip()
+    return short or clean_headline(story.headline)
 
 
 def _headline_html(

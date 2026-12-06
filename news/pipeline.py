@@ -10,7 +10,12 @@ from anthropic import AsyncAnthropic
 from telegram.ext import Application
 
 from ai.budget import check_budget_alerts
-from ai.claude import filter_ai_tech_story, quick_summarise_story
+from ai.claude import (
+    HEADLINE_TOO_LONG,
+    filter_ai_tech_story,
+    quick_summarise_story,
+    shorten_headline,
+)
 from ai.story_topics import assign_story_topics
 from bot.fetch_eta import format_empty_period_message
 from bot.periods import breaking_header, digest_header, period_limit, period_window
@@ -55,6 +60,7 @@ async def _enrich_saved_story(
 ) -> None:
     # Follow-up question buttons are written when the story is first
     # opened (bot.messaging.send_story_card), not here, to save cost.
+    await _shorten_if_long(client, db, cfg, story_id, item.headline)
     try:
         topic_slugs = await assign_story_topics(
             client,
@@ -68,6 +74,42 @@ async def _enrich_saved_story(
         logger.exception(
             "Topic tags failed for story %s (%s)", story_id, item.headline[:80]
         )
+
+
+SHORTEN_BACKLOG_PER_CYCLE = 30
+
+
+async def _shorten_if_long(
+    client: AsyncAnthropic | None,
+    db: Database,
+    cfg: Config,
+    story_id: int,
+    headline: str,
+) -> None:
+    from news.headline_clean import clean_headline
+
+    headline = clean_headline(headline)
+    if not client or len(headline) <= HEADLINE_TOO_LONG:
+        return
+    try:
+        short = await shorten_headline(client, headline, db=db, cfg=cfg)
+        # "" means "tried, keep the original", so it isn't retried forever.
+        await asyncio.to_thread(db.set_short_headline, story_id, short or "")
+    except Exception:
+        logger.exception("Headline shortening failed for story %s", story_id)
+
+
+async def _shorten_saved_headlines(
+    client: AsyncAnthropic | None, db: Database, cfg: Config
+) -> None:
+    """Give stories saved before headline shortening a short headline too."""
+    stories = await asyncio.to_thread(
+        db.stories_needing_short_headline,
+        HEADLINE_TOO_LONG,
+        SHORTEN_BACKLOG_PER_CYCLE,
+    )
+    for story in stories:
+        await _shorten_if_long(client, db, cfg, story.id, story.headline)
 
 
 async def _process_story_with_limit(
@@ -293,6 +335,10 @@ async def _run_fetch_cycle(app: Application) -> None:
     source_regions = load_source_regions(cfg.sources_path)
 
     progress: FetchProgress = app.bot_data.setdefault("fetch_progress", FetchProgress())
+    try:
+        await _shorten_saved_headlines(client, db, cfg)
+    except Exception:
+        logger.exception("Shortening saved headlines failed")
     cycle_t0 = time.monotonic()
     raw_items: list[RawStory] = []
     try:
