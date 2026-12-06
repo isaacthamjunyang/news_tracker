@@ -16,6 +16,15 @@ from news.diversity import (
 from news.verification import assess_story_sources
 
 JARGON_LEVELS = ("beginner", "standard", "expert")
+
+
+def _safe_int(value: Any, default: int, low: int, high: int) -> int:
+    """Claude's numbers can arrive as null, "7" or "7/10": never crash on them."""
+    try:
+        n = int(str(value).split("/")[0].strip())
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, n))
 WHO_PROFILE_MAX_AGE_DAYS = 30
 
 
@@ -921,11 +930,11 @@ class Database:
                     str(parallels),
                     cover_image_url,
                     json.dumps(analysis.get("key_terms", [])),
-                    int(analysis.get("hype", 1)),
+                    _safe_int(analysis.get("hype"), 1, 1, 5),
                     analysis.get("hype_reason", ""),
                     json.dumps(myth) if myth else None,
                     analysis.get("sg_angle"),
-                    int(analysis.get("importance", 1)),
+                    _safe_int(analysis.get("importance"), 1, 1, 10),
                     status,
                     score,
                     reason,
@@ -1047,7 +1056,7 @@ class Database:
                     str(why),
                     str(parallels),
                     json.dumps(analysis.get("key_terms", [])),
-                    int(analysis.get("hype", 1)),
+                    _safe_int(analysis.get("hype"), 1, 1, 5),
                     analysis.get("hype_reason", ""),
                     json.dumps(myth) if myth else None,
                     analysis.get("sg_angle"),

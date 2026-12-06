@@ -15,7 +15,8 @@ from ai.suggest import google_suggest_questions
 
 logger = logging.getLogger(__name__)
 
-SONNET = "claude-sonnet-5-5"
+# Question buttons are short and checked twice, so the cheap model writes them.
+BUTTON_MODEL = "claude-haiku-5-5"
 HAIKU = "claude-haiku-5-5"
 MAX_BUTTONS = 3
 CANDIDATE_BATCH = 6
@@ -114,7 +115,7 @@ async def _sonnet_shorten(
 
     return await _call_text(
         client,
-        model=SONNET,
+        model=BUTTON_MODEL,
         system="You shorten text for UI buttons. Plain text only.",
         user=SHORTEN_USER.format(question=question),
         max_tokens=80,
@@ -204,7 +205,7 @@ async def _sonnet_questions(
     )
     data = await _call_json_value(
         client,
-        model=SONNET,
+        model=BUTTON_MODEL,
         system=RESEARCHER_SYSTEM,
         user=user,
         max_tokens=500,
@@ -236,7 +237,7 @@ async def _sonnet_pick_sharpest(
     cand_line = "\n".join(f"- {q}" for q in pool[:20])
     data = await _call_json_value(
         client,
-        model=SONNET,
+        model=BUTTON_MODEL,
         system=PICK_SYSTEM,
         user=PICK_USER.format(
             headline=headline,
@@ -342,7 +343,7 @@ async def _repair_questions(
     )
     data = await _call_json_value(
         client,
-        model=SONNET,
+        model=BUTTON_MODEL,
         system=REPAIR_SYSTEM,
         user=REPAIR_USER.format(
             headline=headline,

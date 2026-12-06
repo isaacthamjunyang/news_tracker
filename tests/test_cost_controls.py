@@ -344,3 +344,103 @@ class TavilyAccountUsageTests(unittest.TestCase):
         with mock.patch("httpx.get", side_effect=OSError("down")):
             self.assertIsNone(tavily_budget.fetch_tavily_account_usage("k"))
         self.assertIsNone(tavily_budget.fetch_tavily_account_usage(""))
+
+
+class RobustnessTests(_TempDb):
+    def test_entities_as_plain_strings_do_not_crash(self):
+        from ai.postprocess import filter_entities
+
+        got = filter_entities(["Anthropic", {"name": "Dario Amodei", "kind": "person"}, 5])
+        self.assertEqual([e["name"] for e in got], ["Anthropic", "Dario Amodei"])
+
+    def test_odd_numbers_from_claude_do_not_crash(self):
+        sid = self._quick_story()
+        self.db.save_full_analysis(
+            sid, {"summary": "s", "why_it_matters": "w", "hype": None, "entities": ["Nvidia"]}
+        )
+        story = self.db.get_story(sid)
+        self.assertTrue(story.analysis_done)
+        self.assertEqual(story.hype, 1)
+        from db.models import _safe_int
+
+        self.assertEqual(_safe_int("7/10", 1, 1, 10), 7)
+        self.assertEqual(_safe_int("high", 1, 1, 10), 1)
+
+
+class NextFetchTests(_TempDb):
+    def test_next_fetch_skips_quiet_hours(self):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+
+        from bot import fetch_eta
+
+        tz = ZoneInfo("Asia/Singapore")
+        now = datetime.now(tz)
+        cfg = SimpleNamespace(
+            timezone="Asia/Singapore",
+            fetch_every_minutes=120,
+            quiet_hours="00:00-07:00",
+            quiet_start=(0, 0),
+            quiet_end=(7, 0),
+        )
+        # Last fetch at 23:30 yesterday-or-today: the +2h fetch falls at 01:30.
+        last = now.replace(hour=23, minute=30, second=0, microsecond=0) - timedelta(days=1)
+        fake_now = last + timedelta(minutes=10)
+        self.db.set_setting("last_fetch_finished_at", last.isoformat())
+
+        class FakeDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fake_now
+
+        with mock.patch.object(fetch_eta, "datetime", FakeDT):
+            text = fetch_eta._format_next_fetch(cfg, self.db)
+        self.assertIn("7:00", text)
+
+
+class EffortTests(unittest.TestCase):
+    def test_haiku_runs_at_low_effort_sonnet_untouched(self):
+        from ai.claude import _effort_kwargs
+
+        self.assertEqual(
+            _effort_kwargs("claude-haiku-5-5"), {"output_config": {"effort": "low"}}
+        )
+        self.assertEqual(_effort_kwargs("claude-sonnet-5-5"), {})
+
+    def test_question_buttons_use_cheap_model(self):
+        from ai import followup
+
+        self.assertIn("haiku", followup.BUTTON_MODEL)
+
+
+class EffortFallbackTests(unittest.TestCase):
+    def test_refused_effort_setting_is_dropped(self):
+        import anthropic
+        import httpx
+
+        from ai import claude
+
+        calls = []
+
+        class Msgs:
+            async def create(self, **kw):
+                calls.append(kw)
+                if "output_config" in kw:
+                    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+                    raise anthropic.BadRequestError(
+                        "output_config.effort: not supported",
+                        response=httpx.Response(400, request=req),
+                        body=None,
+                    )
+                return "ok"
+
+        client = SimpleNamespace(messages=Msgs())
+        with mock.patch.object(claude, "_EFFORT_REJECTED", False):
+            got = asyncio.run(
+                claude._create_message(
+                    client, model="claude-haiku-5-5", max_tokens=10, system="s", user="u"
+                )
+            )
+        self.assertEqual(got, "ok")
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("output_config", calls[1])

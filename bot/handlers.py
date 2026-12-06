@@ -52,22 +52,16 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await update.message.reply_text(
         "<b>Commands</b>\n"
-        "/start — welcome\n"
-        "/help — this message\n"
-        "/day — top 8 stories today (summary report)\n"
-        "/week — top 10 stories this week\n"
-        "/month — top 12 stories this month\n"
+        "/day — today's top 8 stories\n"
+        "/week — this week's top 10\n"
+        "/month — this month's top 12\n"
         "/storylines — this week's ongoing storylines\n"
         "/usage — API spend this month\n\n"
-        f"Automatic: morning digest at {_clock(cfg.digest_time)}, evening digest at "
-        f"{_clock(cfg.evening_digest_time)}, weekly report every Sunday, monthly report "
-        "on the last day of each month.\n\n"
-        "Tap a number on a report for the full card. Reply to a card, or send any "
-        "plain message (uses the last card you opened within 30 minutes, or answers "
-        "generally).\n\n"
-        f"Fetch every {cfg.fetch_every_minutes} min. "
-        f"Times are {cfg.timezone}. "
-        f"Quiet hours: {cfg.quiet_hours}.",
+        f"Digests at {_clock(cfg.digest_time)} and {_clock(cfg.evening_digest_time)}, "
+        "a weekly report on Sundays and a monthly one on the last day.\n\n"
+        "Tap a number for the full story. To ask about it, reply to the card or "
+        "just type your question.\n\n"
+        f"No alerts or fetching {cfg.quiet_hours.replace('-', ' to ')}.",
         parse_mode=ParseMode.HTML,
     )
 
@@ -89,7 +83,6 @@ async def usage_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         else "not enough data yet"
     )
     by_model = db.usage_month_by_model(tz)
-    tavily_cost = db.usage_month_tavily(tz)
     from ai.tavily_budget import tavily_status_line, tavily_usage_warning_line
 
     lines = [
@@ -107,7 +100,6 @@ async def usage_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             lines.append(f"• {_esc_model(model)}: ${cost:.2f}")
     else:
         lines.append("• No Claude usage recorded yet.")
-    lines.append(f"• Tavily (API cost): ${tavily_cost:.2f}")
     # Tavily's own count covers every search on the account (laptop,
     # testing, Railway); the bot's count only sees its own searches.
     from ai.tavily_budget import (

@@ -203,14 +203,19 @@ def limit_historical_lines(html_block: str, max_lines: int = 3) -> str:
 
 def filter_entities(entities: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for raw in entities:
-        name = (raw.get("name") or "").strip()
+    for raw in entities or []:
+        # Claude occasionally returns plain strings instead of objects.
+        if isinstance(raw, str):
+            raw = {"name": raw}
+        if not isinstance(raw, dict):
+            continue
+        name = str(raw.get("name") or "").strip()
         if not name or len(name) < 2:
             continue
-        bio = (raw.get("short_bio") or "").strip()
+        bio = str(raw.get("short_bio") or "").strip()
         if AUTHOR_RE.search(name) or AUTHOR_RE.search(bio):
             continue
-        kind = (raw.get("kind") or raw.get("type") or "thing").lower()
+        kind = str(raw.get("kind") or raw.get("type") or "thing").lower()
         if kind in ("person", "people"):
             kind = "person"
         else:

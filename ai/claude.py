@@ -5,6 +5,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+import anthropic
 from anthropic import AsyncAnthropic
 
 from ai.history_links import find_event_url
@@ -535,6 +536,44 @@ def _room_for_thinking(max_tokens: int) -> int:
     return int(max_tokens) + THINKING_HEADROOM
 
 
+def _effort_kwargs(model: str) -> dict[str, Any]:
+    """Haiku does short, simple jobs (sorting, summaries, buttons): low effort
+    keeps its thinking, which is billed as output, small. Sonnet keeps its
+    default for analysis and answers."""
+    if "haiku" in model:
+        return {"output_config": {"effort": "low"}}
+    return {}
+
+
+_EFFORT_REJECTED = False
+
+
+async def _create_message(
+    client: AsyncAnthropic, *, model: str, max_tokens: int, system: str, user: str
+) -> Any:
+    """messages.create, with the low-effort setting for Haiku. If the API ever
+    refuses that setting, it is dropped (for the rest of the run) rather than
+    letting every Haiku call fail."""
+    global _EFFORT_REJECTED
+    kwargs: dict[str, Any] = dict(
+        model=model,
+        max_tokens=_room_for_thinking(max_tokens),
+        system=system,
+        messages=[{"role": "user", "content": user}],
+    )
+    extra = {} if _EFFORT_REJECTED else _effort_kwargs(model)
+    if not extra:
+        return await client.messages.create(**kwargs)
+    try:
+        return await client.messages.create(**kwargs, **extra)
+    except anthropic.BadRequestError as exc:
+        if "effort" not in str(exc).lower() and "output_config" not in str(exc):
+            raise
+        logger.warning("API refused low effort for %s; continuing without it", model)
+        _EFFORT_REJECTED = True
+        return await client.messages.create(**kwargs)
+
+
 async def _call_json(
     client: AsyncAnthropic,
     *,
@@ -568,11 +607,8 @@ async def _call_json_value(
     cfg: Config | None = None,
 ) -> Any | None:
     try:
-        msg = await client.messages.create(
-            model=model,
-            max_tokens=_room_for_thinking(max_tokens),
-            system=system,
-            messages=[{"role": "user", "content": user}],
+        msg = await _create_message(
+            client, model=model, max_tokens=max_tokens, system=system, user=user
         )
         from bot import service_alerts
 
@@ -609,11 +645,8 @@ async def _call_text(
     sanitize_output: bool = True,
 ) -> str | None:
     try:
-        msg = await client.messages.create(
-            model=model,
-            max_tokens=_room_for_thinking(max_tokens),
-            system=system,
-            messages=[{"role": "user", "content": user}],
+        msg = await _create_message(
+            client, model=model, max_tokens=max_tokens, system=system, user=user
         )
         from bot import service_alerts
 

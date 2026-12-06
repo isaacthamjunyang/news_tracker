@@ -195,6 +195,12 @@ def _format_next_fetch(cfg: Config, db) -> str:
             next_at = last_local + timedelta(minutes=cfg.fetch_every_minutes)
             if next_at <= now:
                 next_at = now + timedelta(minutes=1)
+            if in_quiet_hours(cfg, next_at):
+                # That fetch is skipped overnight; the next one is at the end
+                # of quiet hours.
+                h, m = cfg.quiet_end
+                end = next_at.replace(hour=h, minute=m, second=0, microsecond=0)
+                next_at = end if end > next_at else end + timedelta(days=1)
             t = format_time_12h(next_at)
             return f"Next fetch around {t} ({tz_name})."
     return f"Next fetch within {cfg.fetch_every_minutes} minutes."
