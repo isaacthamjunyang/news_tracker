@@ -5,6 +5,7 @@ from telegram import Bot, LinkPreviewOptions
 from telegram.ext import Application
 
 from ai.followup import MAX_BUTTONS, ensure_preset_follow_up_buttons
+from ai.question_validate import LABEL_MAX
 from bot.cards import format_story_card, parse_historical_parallels, split_messages
 from bot.short_urls import resolve_short_url
 from bot.keyboards import followup_keyboard
@@ -36,7 +37,8 @@ async def ensure_follow_up_buttons(app: Application, story: Story) -> list[dict[
 async def _ensure_follow_up_buttons(app: Application, story: Story) -> list[dict[str, str]]:
     db: Database = app.bot_data["db"]
     cached = db.get_follow_up_buttons(story.id)
-    if cached:
+    # Questions saved before the phone-width limit are rewritten.
+    if cached and all(len(b.get("label", "")) <= LABEL_MAX for b in cached):
         return cached[:MAX_BUTTONS]
     client = app.bot_data.get("anthropic")
     cfg = app.bot_data["config"]
