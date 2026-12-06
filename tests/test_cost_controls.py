@@ -189,3 +189,12 @@ class ProjectionTests(_TempDb):
                 (first.isoformat(),),
             )
         self.assertEqual(self.db.usage_recent_daily_totals("Asia/Singapore"), [])
+
+
+class PhoneButtonTests(unittest.TestCase):
+    def test_one_question_per_row(self):
+        from bot.keyboards import followup_keyboard
+
+        btns = [{"label": q, "question": q} for q in ("Who is Huang?", "Why now?", "What next?")]
+        kb = followup_keyboard(1, btns, show_background=True)
+        self.assertEqual([len(r) for r in kb.inline_keyboard], [1, 1, 1, 1])

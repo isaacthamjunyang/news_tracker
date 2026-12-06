@@ -1,7 +1,7 @@
 import re
 from typing import Any
 
-LABEL_MAX = 60
+LABEL_MAX = 35  # fits one full-width button on a phone
 TWO_COL_MAX = 28
 
 STOPWORDS = frozenset(

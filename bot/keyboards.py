@@ -1,6 +1,5 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from ai.question_validate import TWO_COL_MAX
 from db.models import Story
 
 BACKGROUND_LABEL = "Background"
@@ -29,24 +28,11 @@ def followup_keyboard(
     *,
     show_background: bool = True,
 ) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    pending: list[InlineKeyboardButton] = []
-    for idx, btn in enumerate(buttons[:PRESET_BUTTONS]):
-        label = btn["label"]
-        pending.append(
-            InlineKeyboardButton(
-                label,
-                callback_data=f"ask:{story_id}:{idx}",
-            )
-        )
-        if len(label) > TWO_COL_MAX:
-            rows.append(pending)
-            pending = []
-        elif len(pending) == 2:
-            rows.append(pending)
-            pending = []
-    if pending:
-        rows.append(pending)
+    # One question per row: side-by-side buttons get cut off on a phone.
+    rows: list[list[InlineKeyboardButton]] = [
+        [InlineKeyboardButton(btn["label"], callback_data=f"ask:{story_id}:{idx}")]
+        for idx, btn in enumerate(buttons[:PRESET_BUTTONS])
+    ]
     if show_background:
         rows.append(
             [

@@ -27,7 +27,7 @@ No generic questions ("Why does this matter?", "What is AI?").
 Never gossip or off-topic junk.
 Each question must be a complete, grammatical question that makes sense on its own, e.g. "What happens after Huang's December 10 hearing?".
 Never paste a fragment of the headline into a question template; rephrase it properly.
-Each question at most 60 characters, capital letter, ends with "?".
+Each question at most 35 characters, capital letter, ends with "?".
 Respond with a JSON array of strings only."""
 
 RESEARCHER_USER = """Headline: {headline}
@@ -39,7 +39,7 @@ Key entities (exact spelling): {entities}
 Candidate phrases from search autocomplete (rewrite into sharp, story-specific questions):
 {candidates}
 
-Return a JSON array of exactly {count} distinct questions, each at most 60 characters."""
+Return a JSON array of exactly {count} distinct questions, each at most 35 characters."""
 
 PICK_SYSTEM = """You choose follow-up buttons for a news story.
 From the deduplicated candidate list, return exactly 3 questions that are sharpest and most specific to this headline (names, numbers, mechanisms).
@@ -55,7 +55,7 @@ Candidates:
 
 Return the 3 sharpest, most story-specific questions as a JSON array."""
 
-SHORTEN_USER = """Rewrite this question in at most 60 characters. Do not just cut words off: it must stay a complete, grammatical question that makes sense on its own.
+SHORTEN_USER = """Rewrite this question in at most 35 characters. Do not just cut words off: it must stay a complete, grammatical question that makes sense on its own.
 Keep it a complete question ending with "?".
 Question: {question}
 
@@ -65,7 +65,7 @@ HAIKU_FALLBACK_SYSTEM = """You write follow-up question buttons for a technology
 Each question must be specific to the headline (names, products, numbers, mechanisms).
 Never mention the news outlet or journalists named in the prompt.
 No gossip. Each question must be complete, grammatical and make sense on its own.
-Each question at most 60 characters, capital letter, ends with "?".
+Each question at most 35 characters, capital letter, ends with "?".
 Respond with a JSON array of exactly 3 strings."""
 
 HAIKU_FALLBACK_USER = """Headline: {headline}
@@ -95,7 +95,7 @@ Questions:
 
 REPAIR_SYSTEM = """You fix follow-up question buttons for a news story.
 Rewrite each rejected question so it fixes the stated problem.
-Each rewrite must be a complete, grammatical question that makes sense on its own, specific to the story, at most 60 characters, starting with a capital letter and ending with "?".
+Each rewrite must be a complete, grammatical question that makes sense on its own, specific to the story, at most 35 characters, starting with a capital letter and ending with "?".
 Never mention the news outlet or its reporters.
 Respond with a JSON array of strings, one per rejected question, in the same order."""
 

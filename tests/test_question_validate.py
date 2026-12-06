@@ -49,15 +49,15 @@ class GrammarQuestionTests(unittest.TestCase):
         )
         self.assertIsNotNone(
             validate_question(
-                "What happens after Huang's December 10 hearing?",
+                "What happens after Huang's hearing?",
                 entities=[],
                 accepted=[],
             )
         )
 
-    def test_rejects_over_60_chars(self):
-        q = "What does this very long question about export controls mean for us?"
-        self.assertGreater(len(q), 60)
+    def test_rejects_too_long_for_a_phone(self):
+        q = "What happens after Huang's December 10 hearing?"
+        self.assertGreater(len(q), 35)
         self.assertIsNone(validate_question(q, entities=[], accepted=[]))
 
 

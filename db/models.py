@@ -289,6 +289,17 @@ class Database:
                     "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                     ("follow_up_buttons_cleared_v7", "1"),
                 )
+            # v8: questions shortened to fit a phone; rewrite on next open.
+            cleared8 = conn.execute(
+                "SELECT value FROM settings WHERE key = ?",
+                ("follow_up_buttons_cleared_v8",),
+            ).fetchone()
+            if not cleared8:
+                conn.execute("UPDATE stories SET follow_up_buttons = NULL")
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                    ("follow_up_buttons_cleared_v8", "1"),
+                )
             self._seed_story_topics(conn)
             wk = conn.execute(
                 "SELECT value FROM settings WHERE key = ?", ("weekly_report_enabled",)
