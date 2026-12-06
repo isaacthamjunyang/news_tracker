@@ -15,6 +15,12 @@ credible_outlets:
   - OpenAI
   - Anthropic
   - Hugging Face
+  - The Decoder
+  - Rest of World
+  - e27
+  - South China Morning Post
+  - SCMP
+  - Simon Willison
 
 social_sources:
   - Reddit
@@ -57,6 +63,24 @@ rss:
     url: https://www.straitstimes.com/news/world/rss.xml
     region: Singapore
     free_only: true
+  - name: SCMP Tech
+    url: https://www.scmp.com/rss/36/feed
+    region: China
+    free_only: true
+  - name: e27
+    url: https://e27.co/feed/
+    region: Singapore
+    free_only: true
+  - name: Rest of World
+    url: https://restofworld.org/feed/latest/
+    region: Asia
+  - name: The Decoder
+    url: https://the-decoder.com/feed/
+    region: EU
+    free_only: true
+  - name: Simon Willison's Weblog
+    url: https://simonwillison.net/atom/entries/
+    region: UK
   - name: Google AI Blog
     url: https://blog.google/technology/ai/rss/
     region: US
