@@ -8,6 +8,7 @@ import feedparser
 import httpx
 import yaml
 
+from news.fetch_progress import FetchProgress
 from news.headline_clean import clean_headline
 
 logger = logging.getLogger(__name__)
@@ -153,9 +154,8 @@ def fetch_rss_feed(source_name: str, url: str) -> tuple[list[RawStory], bool]:
 
 def fetch_all_sources(
     sources_path: str,
-    progress: "FetchProgress | None" = None,
+    progress: FetchProgress | None = None,
 ) -> list[RawStory]:
-    from news.fetch_progress import FetchProgress
     import time as _time
 
     all_stories: list[RawStory] = []

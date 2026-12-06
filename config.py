@@ -33,8 +33,6 @@ class Config:
     telegram_chat_id: int
     anthropic_api_key: str
     tavily_api_key: str
-    youtube_api_key: str
-    gnews_api_key: str
     timezone: str
     fetch_every_minutes: int
     quiet_hours: str
@@ -108,8 +106,6 @@ def load_config() -> Config:
         telegram_chat_id=int(_req("TELEGRAM_CHAT_ID")),
         anthropic_api_key=_req("ANTHROPIC_API_KEY"),
         tavily_api_key=_opt("TAVILY_API_KEY"),
-        youtube_api_key=_opt("YOUTUBE_API_KEY"),
-        gnews_api_key=_opt("GNEWS_API_KEY"),
         timezone=_opt("TIMEZONE", "Asia/Singapore"),
         fetch_every_minutes=int(_opt("FETCH_EVERY_MINUTES", "120")),
         quiet_hours=_opt("QUIET_HOURS", "00:00-07:00"),

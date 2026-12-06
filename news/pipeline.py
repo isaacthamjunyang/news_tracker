@@ -1,8 +1,7 @@
 import asyncio
-import json
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -251,17 +250,19 @@ def _drop_paywalled(db: Database, raw_items: list[RawStory]) -> list[RawStory]:
     to_check = [i for i in raw_items if i.free_only]
     if not to_check:
         return raw_items
+    from concurrent.futures import ThreadPoolExecutor
+
     known = db.known_or_rejected_urls([i.url for i in to_check])
+    urls = sorted({i.url for i in to_check} - known)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        verdicts = dict(zip(urls, pool.map(is_free_article, urls)))
     drop: set[str] = set()
-    for item in to_check:
-        if item.url in known or item.url in drop:
-            continue
-        free = is_free_article(item.url)
+    for url, free in verdicts.items():
         if free is None:
-            drop.add(item.url)
+            drop.add(url)
         elif not free:
-            db.mark_url_rejected(item.url)
-            drop.add(item.url)
+            db.mark_url_rejected(url)
+            drop.add(url)
     return [i for i in raw_items if i.url not in drop]
 
 
@@ -484,12 +485,19 @@ async def _run_fetch_cycle(app: Application) -> None:
 
         analysed: list[tuple[RawStory, dict, int]] = []
         errors = 0
-        for result in results:
+        for main_item, result in zip(candidates, results):
             if isinstance(result, BaseException):
                 errors += 1
                 logger.error("Analyse task failed: %s", result, exc_info=result)
                 continue
             if result is None:
+                # Turned down as not AI/tech: its same-event stories are too.
+                extras = extra_outlets.get(main_item.url) or []
+                if extras and main_item.url in await asyncio.to_thread(
+                    db.known_or_rejected_urls, [main_item.url]
+                ):
+                    for extra in extras:
+                        await asyncio.to_thread(db.mark_url_rejected, extra.url)
                 continue
             analysed.append(result)
             # Same-event stories from other outlets become extra links.

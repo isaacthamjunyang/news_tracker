@@ -13,11 +13,3 @@ _DIGIT_KEYCAPS = {
 }
 
 
-def keycap_number(n: int) -> str:
-    if n <= 0:
-        return str(n)
-    if n == 10:
-        return _KEYCAP_TEN
-    if 1 <= n <= 9:
-        return _DIGIT_KEYCAPS[str(n)]
-    return "".join(_DIGIT_KEYCAPS[d] for d in str(n) if d in _DIGIT_KEYCAPS)

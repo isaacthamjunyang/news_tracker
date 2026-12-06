@@ -12,17 +12,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SNIPPET_THIN_CHARS = 120
-
-
 def make_tavily_client(api_key: str) -> TavilyClient | None:
     if not api_key:
         return None
     return TavilyClient(api_key=api_key)
-
-
-def needs_enrichment(snippet: str | None) -> bool:
-    return not snippet or len(snippet.strip()) < SNIPPET_THIN_CHARS
 
 
 def tavily_enrich(

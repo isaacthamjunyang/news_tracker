@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import anthropic
 from anthropic import AsyncAnthropic
 
+from ai.answer_format import cached_answer_usable
 from ai.history_links import find_event_url
 from ai.postprocess import (
     constrain_text,
@@ -15,9 +16,7 @@ from ai.postprocess import (
     count_words,
     first_sentence,
     is_specific_sg_angle,
-    count_content_lines,
     limit_lines,
-    limit_sentences,
     normalize_historical_events,
     normalize_paragraph,
     sanitize_user_text,
@@ -26,6 +25,7 @@ from ai.postprocess import (
 from ai.search import tavily_enrich
 from ai.usage import log_claude_usage
 from news.article_text import fetch_article_text
+from news.headline_clean import clean_headline
 from tavily import TavilyClient
 
 if TYPE_CHECKING:
@@ -161,20 +161,6 @@ What happened: {summary}
 Why it matters: {why}
 
 Write one line explaining why this story matters to a reader, max {max_words} words, plain English, no line break."""
-
-WHO_SYSTEM_BASE = """You explain who people and companies are in technology news.
-Respond with plain text only — no markdown headings."""
-
-WHO_USER = """Name: {name}
-Type: {entity_type}
-Known one-line bio: {short_bio}
-Recent story headlines they appear in:
-{headlines}
-
-Write for the reader:
-1) Who they are (2–3 sentences).
-2) Why they keep appearing in the news lately (2–3 sentences).
-Keep it factual and concise."""
 
 FOLLOWUP_ANSWER_BASE = """You answer a reader's follow-up question about a news story.
 Be specific and show real-world impact: concrete numbers, who is affected, what changes next, or why it is a turning point.
@@ -328,23 +314,6 @@ def _extract_json(text: str) -> dict[str, Any]:
         text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
         text = re.sub(r"\s*```$", "", text)
     return json.loads(text)
-
-
-def _esc_attr(s: str) -> str:
-    return (
-        s.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
-    )
-
-
-def _esc_text(s: str) -> str:
-    return (
-        s.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
 
 
 async def _gather_source_block(
@@ -986,8 +955,6 @@ def _answer_system_block(base: str, *, question: str, jargon_level: str) -> str:
 
 
 def _format_single_story_analysis(story: Any) -> str:
-    from news.headline_clean import clean_headline
-
     headline = clean_headline(getattr(story, "headline", "") or "")
     source = getattr(story, "source_name", "") or ""
     summary = getattr(story, "summary", "") or ""
@@ -1041,9 +1008,15 @@ async def _raw_answer_pass(
 
     log = logging.getLogger(__name__)
     prompt = user + (extra_user or "")
+    model = ANALYSIS_MODEL
+    if db is not None and cfg is not None:
+        # Over the monthly or daily budget, answers use the cheap model too.
+        from ai.budget import effective_analysis_model
+
+        model = await effective_analysis_model(db, cfg)
     raw = await _call_text(
         client,
-        model=ANALYSIS_MODEL,
+        model=model,
         system=system,
         user=prompt,
         max_tokens=280,
@@ -1055,7 +1028,7 @@ async def _raw_answer_pass(
         log.warning("Question answer: empty Claude response")
         raw = await _call_text(
             client,
-            model=ANALYSIS_MODEL,
+            model=model,
             system=system,
             user=prompt + FOLLOWUP_ANSWER_RETRY,
             max_tokens=280,
@@ -1066,7 +1039,7 @@ async def _raw_answer_pass(
     if raw and answer_body_over_limit(raw):
         revised = await _call_text(
             client,
-            model=ANALYSIS_MODEL,
+            model=model,
             system=system,
             user=prompt + FOLLOWUP_ANSWER_REVISION,
             max_tokens=280,
@@ -1238,8 +1211,6 @@ async def emergency_question_answer(
     cfg: Config | None,
     jargon_level: str = "standard",
 ) -> str:
-    from news.headline_clean import clean_headline
-
     if story:
         story_block = _format_single_story_analysis(story)
         user = (
@@ -1420,8 +1391,6 @@ async def answer_general_question(
     cfg: Config | None = None,
     jargon_level: str = "standard",
 ) -> str:
-    from ai.answer_format import cached_answer_usable
-
     log = logging.getLogger(__name__)
     tz = cfg.timezone if cfg else "Asia/Singapore"
     qkey = _normalize_question_key(question)
@@ -1501,8 +1470,6 @@ async def answer_digest_context_question(
     cfg: Config | None = None,
     jargon_level: str = "standard",
 ) -> str:
-    from ai.answer_format import cached_answer_usable
-
     log = logging.getLogger(__name__)
     tz = cfg.timezone if cfg else "Asia/Singapore"
     qkey = _normalize_question_key(question)
@@ -1581,32 +1548,3 @@ async def answer_digest_context_question(
     return text
 
 
-async def generate_who_profile(
-    client: AsyncAnthropic,
-    *,
-    name: str,
-    entity_type: str,
-    short_bio: str,
-    headlines: list[str],
-    db: Database | None = None,
-    cfg: Config | None = None,
-    jargon_level: str = "standard",
-) -> str | None:
-    lines = "\n".join(f"- {h}" for h in headlines[:6]) or "- (none listed)"
-    user = WHO_USER.format(
-        name=name,
-        entity_type=entity_type,
-        short_bio=short_bio or name,
-        headlines=lines,
-    )
-    return await _call_text(
-        client,
-        model=BRIEF_MODEL,
-        system=_system_with_style(
-            WHO_SYSTEM_BASE, user_facing=True, jargon_level=jargon_level
-        ),
-        user=user,
-        max_tokens=600,
-        db=db,
-        cfg=cfg,
-    )

@@ -498,3 +498,30 @@ class PaywallFilterTests(unittest.TestCase):
             kept = pipeline._drop_paywalled(db, items)
         self.assertEqual([i.url for i in kept], ["https://st/free", "https://verge/1"])
         db.mark_url_rejected.assert_called_once_with("https://st/paid")
+
+
+class AnswerBudgetTests(unittest.TestCase):
+    def test_answers_use_cheap_model_over_budget(self):
+        import asyncio
+        from unittest import mock
+
+        from ai import claude
+
+        seen = []
+
+        async def fake_call_text(client, *, model, **kw):
+            seen.append(model)
+            return "Short answer."
+
+        async def over_budget(db, cfg):
+            return claude.FILTER_MODEL
+
+        with mock.patch.object(claude, "_call_text", fake_call_text), mock.patch(
+            "ai.budget.effective_analysis_model", over_budget
+        ):
+            asyncio.run(
+                claude._raw_answer_pass(
+                    None, system="s", user="u", db=mock.Mock(), cfg=mock.Mock()
+                )
+            )
+        self.assertEqual(seen, [claude.FILTER_MODEL])

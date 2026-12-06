@@ -1,4 +1,4 @@
-"""Deliver /day (and future /week, /month) reports without spamming the chat.
+"""Deliver /day, /week and /month reports without spamming the chat.
 
 Rules:
 - Only one report job runs per chat at a time.

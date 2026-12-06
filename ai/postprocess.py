@@ -45,16 +45,6 @@ def count_sentences_in_text(text: str) -> int:
     return len(_sentences((text or "").strip()))
 
 
-def count_content_lines(text: str) -> int:
-    text = (text or "").strip()
-    if not text:
-        return 0
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if len(lines) > 1:
-        return len(lines)
-    return len(_sentences(text)) or 1
-
-
 def limit_lines(text: str, max_lines: int) -> str:
     text = sanitize_user_text((text or "").strip())
     if not text:
@@ -194,11 +184,6 @@ def constrain_text(
     if over:
         out = trim_to_word_limit(out, max_words)
     return out, over
-
-
-def limit_historical_lines(html_block: str, max_lines: int = 3) -> str:
-    lines = [ln for ln in html_block.splitlines() if ln.strip()]
-    return "\n".join(lines[:max_lines])
 
 
 def filter_entities(entities: list[dict[str, Any]]) -> list[dict[str, Any]]:

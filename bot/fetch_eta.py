@@ -218,6 +218,3 @@ def format_empty_period_message(app: Application) -> str:
     )
 
 
-def analysis_still_running(app: Application) -> bool:
-    progress: FetchProgress | None = app.bot_data.get("fetch_progress")
-    return bool(progress and progress.running and progress.phase == "analysing")

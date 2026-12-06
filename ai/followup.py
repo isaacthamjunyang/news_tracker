@@ -7,7 +7,6 @@ from ai.postprocess import filter_entities
 from ai.question_validate import (
     LABEL_MAX,
     mentions_source,
-    source_forbidden_terms,
     validate_question,
     validate_questions_batch,
 )
@@ -666,22 +665,3 @@ async def ensure_preset_follow_up_buttons(
     return _buttons_from_questions(final)
 
 
-async def build_follow_up_buttons(
-    client: AsyncAnthropic | None,
-    *,
-    headline: str,
-    entities_raw: list[dict[str, Any]],
-    db=None,
-    cfg=None,
-    source_name: str = "",
-    summary: str = "",
-) -> list[dict[str, str]]:
-    return await ensure_preset_follow_up_buttons(
-        client,
-        headline=headline,
-        source_name=source_name,
-        summary=summary,
-        entities_raw=entities_raw,
-        db=db,
-        cfg=cfg,
-    )

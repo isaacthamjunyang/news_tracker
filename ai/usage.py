@@ -49,17 +49,6 @@ def month_key(now: datetime | None = None, tz_name: str = "Asia/Singapore") -> s
     return now.strftime("%Y-%m")
 
 
-def projected_month_end(
-    month_spend: float, now: datetime | None = None, tz_name: str = "Asia/Singapore"
-) -> float:
-    now = now or datetime.now(ZoneInfo(tz_name))
-    day = now.day
-    days_in_month = monthrange(now.year, now.month)[1]
-    if day <= 0:
-        return month_spend
-    daily = month_spend / day
-    return daily * days_in_month
-
 MIN_DAYS_FOR_PROJECTION = 3
 
 

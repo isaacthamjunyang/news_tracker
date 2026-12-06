@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 
-from telegram import LinkPreviewOptions, Update
+from telegram import LinkPreviewOptions, ReplyParameters, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
@@ -12,7 +12,7 @@ from ai.claude import (
     answer_general_question,
 )
 from ai.usage import projected_from_recent
-from bot.messaging import ensure_follow_up_buttons, send_story_card
+from bot.messaging import _keep_typing, send_story_card
 from bot.period_reports import deliver_period_report
 from db.models import Database
 
@@ -97,7 +97,7 @@ async def usage_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         for model, cost in by_model.items():
             if model == "tavily-search":
                 continue
-            lines.append(f"• {_esc_model(model)}: ${cost:.2f}")
+            lines.append(f"• {_esc(model)}: ${cost:.2f}")
     else:
         lines.append("• No Claude usage recorded yet.")
     # Tavily's own count covers every search on the account (laptop,
@@ -133,24 +133,12 @@ def _clock(hhmm: str) -> str:
         return hhmm
 
 
-def _esc_model(name: str) -> str:
-    return (
-        name.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
-
-
 def _esc(s: str) -> str:
     return (
         s.replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
     )
-
-
-def _esc_attr(s: str) -> str:
-    return _esc(s).replace('"', "&quot;")
 
 
 async def day_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -268,25 +256,10 @@ async def _preset_question(
     return buttons[btn_idx]["question"]
 
 
-TYPING_REFRESH_SECONDS = 4  # Telegram shows "typing…" for about 5 seconds.
-
-
-async def _keep_typing(app, chat_id: int) -> None:
-    """Show "typing…" in the chat until cancelled."""
-    from telegram.constants import ChatAction
-
-    while True:
-        try:
-            await app.bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
-        except Exception as exc:
-            logger.info("Could not show typing indicator: %s", exc)
-        await asyncio.sleep(TYPING_REFRESH_SECONDS)
-
-
 async def _reply_with_answer(app, *, chat_id: int, **kwargs) -> None:
     # "typing…" stays up while the answer is worked out, so a slow answer
     # doesn't look like the bot ignored the question.
-    typing = asyncio.create_task(_keep_typing(app, chat_id))
+    typing = asyncio.create_task(_keep_typing(app.bot, chat_id))
     try:
         await _write_and_send_answer(app, chat_id=chat_id, **kwargs)
     finally:
@@ -410,7 +383,12 @@ async def _write_and_send_answer(
         chat_id=chat_id,
         text=answer,
         parse_mode=ParseMode.HTML,
-        reply_to_message_id=reply_to_message_id,
+        # Still answers if the message it replies to was deleted.
+        reply_parameters=ReplyParameters(
+            reply_to_message_id, allow_sending_without_reply=True
+        )
+        if reply_to_message_id
+        else None,
         link_preview_options=LinkPreviewOptions(is_disabled=True),
     )
     from ai.budget import check_budget_alerts
@@ -440,44 +418,13 @@ async def free_text_handler(
     story_ids: list[int] = []
     reply = msg.reply_to_message
     if reply:
-        sid, sids = await asyncio.to_thread(
+        story_id, story_ids = await asyncio.to_thread(
             db.lookup_telegram_message, msg.chat_id, reply.message_id
         )
-        story_id = sid
-        story_ids = sids
-    else:
-        recent = get_recent_story_id(context.application, msg.chat_id)
-        if recent is not None:
-            story_id = recent
-
-    if story_id is not None:
-        await _reply_with_answer(
-            context.application,
-            chat_id=msg.chat_id,
-            reply_to_message_id=msg.message_id,
-            db=db,
-            client=client,
-            tavily=tavily,
-            cfg=cfg,
-            question=question,
-            story_id=story_id,
-            story_ids=None,
-        )
-        return
-    if story_ids:
-        await _reply_with_answer(
-            context.application,
-            chat_id=msg.chat_id,
-            reply_to_message_id=msg.message_id,
-            db=db,
-            client=client,
-            tavily=tavily,
-            cfg=cfg,
-            question=question,
-            story_id=None,
-            story_ids=story_ids,
-        )
-        return
+    if story_id is None and not story_ids:
+        # Not a reply to a story message: the question is about the story
+        # opened last, if any.
+        story_id = get_recent_story_id(context.application, msg.chat_id)
 
     await _reply_with_answer(
         context.application,
@@ -488,10 +435,9 @@ async def free_text_handler(
         tavily=tavily,
         cfg=cfg,
         question=question,
-        story_id=None,
-        story_ids=None,
+        story_id=story_id,
+        story_ids=None if story_id is not None else (story_ids or None),
     )
-
 
 
 async def bg_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

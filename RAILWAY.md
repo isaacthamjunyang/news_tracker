@@ -43,8 +43,6 @@ The app creates the parent directory if it does not exist.
 | `TAVILY_MONTHLY_CREDITS` | `1000` | Tavily search credits per month (question answers only) |
 | `MONTHLY_BUDGET_USD` | `9` | Budget alerts; above it, story analysis uses the lighter model |
 | `DAILY_BUDGET_USD` | `0.50` | Above it, story analysis uses the lighter model until midnight |
-| `YOUTUBE_API_KEY` | empty | Reserved |
-| `GNEWS_API_KEY` | empty | Reserved |
 
 ## Python version
 

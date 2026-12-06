@@ -7,16 +7,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from news.dedupe import headlines_similar
 from news.diversity import (
     coverage_note_for_regions,
     is_geopolitical_text,
     regions_for_sources,
 )
 from news.verification import assess_story_sources
-
-JARGON_LEVELS = ("beginner", "standard", "expert")
-
 
 def _safe_int(value: Any, default: int, low: int, high: int) -> int:
     """Claude's numbers can arrive as null, "7" or "7/10": never crash on them."""
@@ -25,9 +21,6 @@ def _safe_int(value: Any, default: int, low: int, high: int) -> int:
     except (TypeError, ValueError):
         return default
     return max(low, min(high, n))
-WHO_PROFILE_MAX_AGE_DAYS = 30
-
-
 @dataclass
 class Entity:
     id: int
@@ -530,12 +523,6 @@ class Database:
                 return True
         return False
 
-    def is_weekly_report_enabled(self) -> bool:
-        return self.get_setting("weekly_report_enabled") != "0"
-
-    def set_weekly_report_enabled(self, enabled: bool) -> None:
-        self.set_setting("weekly_report_enabled", "1" if enabled else "0")
-
     @staticmethod
     def _parse_why_it_matters(raw: str) -> str:
         if not raw:
@@ -561,12 +548,6 @@ class Database:
         # Reading level is fixed at standard (the /level command was removed).
         return "standard"
 
-    def set_jargon_level(self, level: str) -> None:
-        level = level.lower()
-        if level not in JARGON_LEVELS:
-            raise ValueError(f"Invalid level: {level}")
-        self.set_setting("jargon_level", level)
-
     def set_setting(self, key: str, value: str) -> None:
         with self._conn() as conn:
             conn.execute(
@@ -580,13 +561,6 @@ class Database:
 
     def mark_first_run_complete(self) -> None:
         self.set_setting("first_run_complete", "1")
-
-    def url_exists(self, url: str) -> bool:
-        with self._conn() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM stories WHERE url = ?", (url,)
-            ).fetchone()
-            return row is not None
 
     def mark_url_rejected(self, url: str) -> None:
         """Remember a story the AI/tech filter turned down, so it isn't re-checked."""
@@ -647,12 +621,6 @@ class Database:
                 (limit,),
             ).fetchall()
             return [(r["id"], r["headline"]) for r in rows]
-
-    def find_similar_story_id(self, headline: str, limit: int = 800) -> int | None:
-        for story_id, known in self.recent_headline_ids(limit=limit):
-            if headlines_similar(headline, known):
-                return story_id
-        return None
 
     def get_story_source_names(self, story_id: int) -> list[str]:
         with self._conn() as conn:
@@ -1078,40 +1046,11 @@ class Database:
             ).fetchone()
             return self._row_to_story(row) if row else None
 
-    def latest_stories(self, limit: int = 10) -> list[Story]:
-        with self._conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM stories ORDER BY COALESCE(published_at, created_at) DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-            return [self._row_to_story(r) for r in rows]
-
     @staticmethod
     def _utc_iso(dt: datetime) -> str:
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.astimezone(timezone.utc).isoformat()
-
-    def stories_in_period(
-        self,
-        start: datetime,
-        end: datetime,
-        limit: int,
-    ) -> list[Story]:
-        start_utc = self._utc_iso(start)
-        end_utc = self._utc_iso(end)
-        with self._conn() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM stories
-                WHERE COALESCE(published_at, created_at) >= ?
-                  AND COALESCE(published_at, created_at) <= ?
-                ORDER BY importance DESC, COALESCE(published_at, created_at) DESC
-                LIMIT ?
-                """,
-                (start_utc, end_utc, limit),
-            ).fetchall()
-            return [self._row_to_story(r) for r in rows]
 
     @staticmethod
     def story_display_time(story: Story, tz_name: str):
@@ -1196,19 +1135,6 @@ class Database:
             "in_period_range": in_range,
             "returned": returned,
         }
-
-    def top_stories_for_digest(self, limit: int = 8, hours: int = 36) -> list[Story]:
-        with self._conn() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM stories
-                WHERE datetime(created_at) >= datetime('now', ?)
-                ORDER BY importance DESC, COALESCE(published_at, created_at) DESC
-                LIMIT ?
-                """,
-                (f"-{hours} hours", limit),
-            ).fetchall()
-            return [self._row_to_story(r) for r in rows]
 
     def mark_seen_ids(self, story_ids: list[int]) -> None:
         if not story_ids:
@@ -1302,13 +1228,6 @@ class Database:
             who_profile_at=row["who_profile_at"],
         )
 
-    def get_entity(self, entity_id: int) -> Entity | None:
-        with self._conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM entities WHERE id = ?", (entity_id,)
-            ).fetchone()
-            return self._row_to_entity(row) if row else None
-
     def entities_for_story(self, story_id: int) -> list[Entity]:
         with self._conn() as conn:
             rows = conn.execute(
@@ -1322,50 +1241,6 @@ class Database:
                 (story_id,),
             ).fetchall()
             return [self._row_to_entity(r) for r in rows]
-
-    def recent_stories_for_entity(
-        self, entity_id: int, limit: int = 3, exclude_story_id: int | None = None
-    ) -> list[Story]:
-        entity = self.get_entity(entity_id)
-        if not entity:
-            return []
-        ids = [i for i in entity.story_ids if i != exclude_story_id]
-        ids = ids[-20:]
-        if not ids:
-            return []
-        placeholders = ",".join("?" * len(ids))
-        with self._conn() as conn:
-            rows = conn.execute(
-                f"""
-                SELECT * FROM stories WHERE id IN ({placeholders})
-                ORDER BY COALESCE(published_at, created_at) DESC
-                LIMIT ?
-                """,
-                (*ids, limit),
-            ).fetchall()
-            return [self._row_to_story(r) for r in rows]
-
-    def who_profile_is_stale(self, entity: Entity) -> bool:
-        if not entity.who_profile or not entity.who_profile_at:
-            return True
-        try:
-            at = datetime.fromisoformat(
-                entity.who_profile_at.replace("Z", "+00:00")
-            )
-            if at.tzinfo is None:
-                at = at.replace(tzinfo=timezone.utc)
-            age = datetime.now(timezone.utc) - at
-            return age.days >= WHO_PROFILE_MAX_AGE_DAYS
-        except (ValueError, TypeError):
-            return True
-
-    def set_who_profile(self, entity_id: int, profile: str) -> None:
-        now = datetime.now(timezone.utc).isoformat()
-        with self._conn() as conn:
-            conn.execute(
-                "UPDATE entities SET who_profile = ?, who_profile_at = ? WHERE id = ?",
-                (profile, now, entity_id),
-            )
 
     def usage_recent_daily_totals(self, tz_name: str, days: int = 7) -> list[float]:
         """Spend of each completed day (before today) in the last `days`.
@@ -1470,22 +1345,6 @@ class Database:
             ).fetchall()
             return {r["model"]: float(r["c"]) for r in rows}
 
-    def usage_month_tavily(self, tz_name: str) -> float:
-        from zoneinfo import ZoneInfo
-
-        from ai.usage import month_key
-
-        mk = month_key(datetime.now(ZoneInfo(tz_name)), tz_name)
-        with self._conn() as conn:
-            row = conn.execute(
-                """
-                SELECT COALESCE(SUM(cost_usd), 0) AS c FROM usage_log
-                WHERE month_key = ? AND service = 'tavily'
-                """,
-                (mk,),
-            ).fetchone()
-            return float(row["c"] if row else 0)
-
     def record_fetch_cycle(
         self,
         *,
@@ -1506,34 +1365,6 @@ class Database:
             vals.append(site_seconds)
         vals = vals[-30:]
         self.set_setting("fetch_site_durations", json.dumps(vals))
-
-    def last_fetch_meta(self) -> dict[str, Any]:
-        failing_raw = self.get_setting("last_fetch_failing") or "[]"
-        try:
-            failing = json.loads(failing_raw)
-        except json.JSONDecodeError:
-            failing = []
-        duration = self.get_setting("last_fetch_duration_sec")
-        return {
-            "finished_at": self.get_setting("last_fetch_finished_at"),
-            "duration_sec": float(duration) if duration else None,
-            "failing": failing if isinstance(failing, list) else [],
-        }
-
-    def stories_created_today_count(self, tz_name: str) -> int:
-        from zoneinfo import ZoneInfo
-
-        tz = ZoneInfo(tz_name)
-        start = datetime.now(tz).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        )
-        start_utc = start.astimezone(timezone.utc).isoformat()
-        with self._conn() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS c FROM stories WHERE created_at >= ?",
-                (start_utc,),
-            ).fetchone()
-            return int(row["c"] if row else 0)
 
     @staticmethod
     def _cache_story_id(story_id: int | None) -> int:
