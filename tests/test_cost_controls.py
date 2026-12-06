@@ -444,3 +444,57 @@ class EffortFallbackTests(unittest.TestCase):
         self.assertEqual(got, "ok")
         self.assertEqual(len(calls), 2)
         self.assertNotIn("output_config", calls[1])
+
+
+class CardChangesTests(unittest.TestCase):
+    def test_history_header_shows_year(self):
+        import json
+
+        from bot.cards import _history_year
+
+        story = SimpleNamespace(
+            historical_parallels=json.dumps(
+                {"event_name": "SolarWinds hack", "year": "2020", "summary": "s", "url": ""}
+            )
+        )
+        self.assertEqual(_history_year(story), " (2020)")
+        self.assertEqual(_history_year(SimpleNamespace(historical_parallels="")), "")
+
+    def test_google_news_logo_is_not_used_as_cover(self):
+        from news.cover_image import resolve_cover_image
+
+        url = "https://news.google.com/rss/articles/abc"
+        self.assertIsNone(resolve_cover_image(None, url))
+        self.assertEqual(
+            resolve_cover_image("https://cdn.site/photo.jpg", url),
+            "https://cdn.site/photo.jpg",
+        )
+
+    def test_why_rules_ban_attribution(self):
+        from ai.claude import ANALYSIS_WRITING_RULES, WHY_MAX_WORDS
+
+        self.assertEqual(WHY_MAX_WORDS, 60)
+        self.assertIn("Never mention news outlets", ANALYSIS_WRITING_RULES)
+        self.assertNotIn("(Reuters).", ANALYSIS_WRITING_RULES)
+
+
+class PaywallFilterTests(unittest.TestCase):
+    def test_drops_paid_and_unreachable_keeps_free_and_others(self):
+        from unittest import mock
+
+        from news.fetchers import RawStory
+        from news import pipeline
+
+        items = [
+            RawStory("https://st/free", "Free", "Straits Times World", None, None, free_only=True),
+            RawStory("https://st/paid", "Paid", "Straits Times World", None, None, free_only=True),
+            RawStory("https://st/down", "Down", "Straits Times World", None, None, free_only=True),
+            RawStory("https://verge/1", "Other", "The Verge AI", None, None),
+        ]
+        db = mock.Mock()
+        db.known_or_rejected_urls.return_value = set()
+        answers = {"https://st/free": True, "https://st/paid": False, "https://st/down": None}
+        with mock.patch("news.article_text.is_free_article", side_effect=answers.get):
+            kept = pipeline._drop_paywalled(db, items)
+        self.assertEqual([i.url for i in kept], ["https://st/free", "https://verge/1"])
+        db.mark_url_rejected.assert_called_once_with("https://st/paid")

@@ -240,6 +240,31 @@ async def _process_story_with_limit(
             )
 
 
+def _drop_paywalled(db: Database, raw_items: list[RawStory]) -> list[RawStory]:
+    """Remove new items from free-only sources whose page is not free.
+
+    Paywalled links are remembered as rejected so they are not checked again.
+    A page that fails to load is left out this time and checked next fetch.
+    """
+    from news.article_text import is_free_article
+
+    to_check = [i for i in raw_items if i.free_only]
+    if not to_check:
+        return raw_items
+    known = db.known_or_rejected_urls([i.url for i in to_check])
+    drop: set[str] = set()
+    for item in to_check:
+        if item.url in known or item.url in drop:
+            continue
+        free = is_free_article(item.url)
+        if free is None:
+            drop.add(item.url)
+        elif not free:
+            db.mark_url_rejected(item.url)
+            drop.add(item.url)
+    return [i for i in raw_items if i.url not in drop]
+
+
 def _pick_candidates(
     db: Database, raw_items: list[RawStory]
 ) -> tuple[list[RawStory], set[int]]:
@@ -364,6 +389,7 @@ async def _run_fetch_cycle(app: Application) -> None:
             site_seconds=progress.last_site_seconds,
         )
         first_run = db.is_first_run()
+        raw_items = await asyncio.to_thread(_drop_paywalled, db, raw_items)
         # Headline matching is slow-ish, so it runs off the event loop and
         # the bot keeps answering while it works.
         candidates, merged_story_ids = await asyncio.to_thread(

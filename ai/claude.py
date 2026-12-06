@@ -66,7 +66,7 @@ Respond with one JSON object only — no markdown fences, no extra text."""
 
 SUMMARY_MAX_WORDS = 30
 SUMMARY_MAX_SENTENCES = 2
-WHY_MAX_WORDS = 50
+WHY_MAX_WORDS = 60
 WHY_MAX_SENTENCES = 5
 HISTORICAL_MAX_WORDS = 20
 SG_MAX_WORDS = 30
@@ -74,16 +74,15 @@ BRIEF_MAX_WORDS = 20
 
 ANALYSIS_WRITING_RULES = f"""
 What happened? (summary — max {SUMMARY_MAX_WORDS} words, max {SUMMARY_MAX_SENTENCES} sentences)
-- Open with a one-sentence topic overview, then the key facts: who, what, when, and the specific numbers or claims in the sources.
+- Open with a one-sentence topic overview, then the key facts: who, what, when, and the specific numbers or claims in the sources. Never mention news outlets, reporters or attribution ("reported", "according to").
 
 Why does it matter? (why_it_matters — max {WHY_MAX_WORDS} words, max {WHY_MAX_SENTENCES} sentences, one paragraph)
-- Open with a clear, non-obvious, defensible thesis about the story. Not a summary.
-- Analyse mechanisms: explain how and why the evidence supports each claim. Never just restate what a source says without interpreting its significance.
-- Surface tensions and counter-evidence: address contradictions, edge cases, limitations or alternative explanations.
-- Be precise: exact terminology, claims qualified to match the strength of the evidence. No vague filler ("plays a crucial role", "in today's world", "it is important to note").
-- Do not invent facts, studies or statistics. Use only the source material passed in.
-- Quote or cite the source material directly where it supports a point, e.g. Huang said the chips were "...", or (Reuters).
-- If the sources leave a point open, name the specific open question about the story (e.g. "Nvidia has not said how many servers were diverted"). Never refer to the model's own inputs ("we only have the headline", "the article does not say").
+- Be specific and show real-world impact: concrete numbers (money, users, jobs, dates), who is affected and how, what changes next (a launch, a rule, a deadline), or why this is a turning point or shift.
+- Open with the single most important impact, stated plainly. Not a summary of what happened.
+- Explain in plain words how the impact follows from the facts. No vague or speculative wording ("suggests", "the key question is", "plays a crucial role", "it is important to note").
+- Do not invent facts, studies or statistics. Use only the source material passed in. If a number is not in the sources, describe the impact without one.
+- Never mention news outlets, reporters or attribution ("reported by", "according to", "cited by Reuters", "the NYT account"). State the facts directly.
+- Never refer to the model's own inputs ("we only have the headline", "the article does not say").
 - Do not include what to watch, watch for, or questions to watch.
 
 Has this happened before? (historical_events — at most 1 event)
@@ -104,7 +103,7 @@ Write summary, why_it_matters, and historical_events to these rules:
 
 Return JSON with these keys:
 - summary: string — What happened? Max {SUMMARY_MAX_WORDS} words, max {SUMMARY_MAX_SENTENCES} sentences.
-- why_it_matters: string — Why does it matter? Max {WHY_MAX_WORDS} words, max {WHY_MAX_SENTENCES} sentences, thesis-driven analysis.
+- why_it_matters: string — Why does it matter? Max {WHY_MAX_WORDS} words, max {WHY_MAX_SENTENCES} sentences, specific real-world impact.
 - historical_events: array of 0–1 objects, each with "event_name", "year" (number or string), "summary" (one sentence, max {HISTORICAL_MAX_WORDS} words).
 - key_terms: array of 2–4 objects with "term" and "meaning" (database only)
 - entities: array of up to 4 objects with "name", "kind" ("person" or "thing"), "short_bio" (one line). Exclude journalists and bylined authors.
@@ -145,7 +144,7 @@ Check:
 - No invented facts, studies, or statistics beyond source material.
 - No banned meta-phrases ("we only have the headline", "the article does not say", "limited information", apologies about sources).
 - No vague filler listed in the rules.
-- why_it_matters opens with a thesis, not a recap.
+- why_it_matters states specific real-world impact (numbers, who is affected, what changes next), not a recap, and never mentions news outlets or attribution.
 - historical_events are real and analytically linked to the story.
 
 Respond with JSON only:
@@ -178,20 +177,21 @@ Write for the reader:
 Keep it factual and concise."""
 
 FOLLOWUP_ANSWER_BASE = """You answer a reader's follow-up question about a news story.
-Use the same analytical lens as "Why does it matter": one clear claim, the mechanism, a counter-point or limit.
+Be specific and show real-world impact: concrete numbers, who is affected, what changes next, or why it is a turning point.
+Never mention news outlets, reporters or attribution; state the facts directly.
 The stored summary and why-it-matters fields are background facts only — never reuse their wording or structure.
 Write a new answer that responds to the specific question asked.
 Priority for facts: primary story analysis, article source text, web search, other stored stories, then well-known background (say briefly when you go beyond the story).
-Plain text body only (no HTML). One paragraph of 3 or 4 complete sentences, max 70 words total: first a sentence that directly answers the question, then one or two sentences that explain why or add useful context. Follow STYLE_GUIDE.md.
+Plain text body only (no HTML). One paragraph of 3 or 4 complete sentences, max 80 words total: first a sentence that directly answers the question, then one or two sentences that explain why or add useful context. Follow STYLE_GUIDE.md.
 Do not mention reliability scores or verification status."""
 
 FOLLOWUP_ANSWER_REVISION = """
 --- REVISION ---
-Shorten to at most 70 words and 4 complete sentences in one paragraph, keeping the direct answer first. Keep the same analytical style."""
+Shorten to at most 80 words and 4 complete sentences in one paragraph, keeping the direct answer first. Keep the same analytical style."""
 
 FOLLOWUP_ANSWER_RETRY = """
 --- REQUIRED ---
-You must answer in one short paragraph (max 70 words, max 4 sentences: the direct answer first, then one or two sentences of explanation). Address the question directly with new phrasing. Do not refuse."""
+You must answer in one short paragraph (max 80 words, max 4 sentences: the direct answer first, then one or two sentences of explanation). Address the question directly with new phrasing. Do not refuse."""
 
 FOLLOWUP_ANSWER_DIRECT = """
 --- REQUIRED ---
@@ -243,9 +243,10 @@ ANSWER_NO_FACTS = (
 )
 
 GENERAL_ANSWER_BASE = """You answer a reader's question about AI and technology news.
-Use the same analytical lens as "Why does it matter": claim, mechanism, counter-point.
+Be specific and show real-world impact: concrete numbers, who is affected, what changes next, or why it is a turning point.
+Never mention news outlets, reporters or attribution; state the facts directly.
 Priority: matching stored stories, web search, then well-known background — note briefly when you go beyond stored text.
-Plain text body only (no HTML). One paragraph of 3 or 4 complete sentences, max 70 words total: first a sentence that directly answers the question, then one or two sentences that explain why or add useful context. Follow STYLE_GUIDE.md.
+Plain text body only (no HTML). One paragraph of 3 or 4 complete sentences, max 80 words total: first a sentence that directly answers the question, then one or two sentences that explain why or add useful context. Follow STYLE_GUIDE.md.
 Do not mention reliability scores, verification status, or your process.
 Do not give personalised buy/sell/hold advice."""
 
@@ -759,7 +760,7 @@ Source material:
 
 Write the summary to this rule:
 What happened? (summary — max {SUMMARY_MAX_WORDS} words, max {SUMMARY_MAX_SENTENCES} sentences)
-- Open with a one-sentence topic overview, then the key facts: who, what, when, and the specific numbers or claims in the sources.
+- Open with a one-sentence topic overview, then the key facts: who, what, when, and the specific numbers or claims in the sources. Never mention news outlets, reporters or attribution ("reported", "according to").
 
 Return JSON with these keys:
 - summary: string — max {SUMMARY_MAX_WORDS} words, max {SUMMARY_MAX_SENTENCES} sentences.
@@ -1245,13 +1246,13 @@ async def emergency_question_answer(
             f"Question: {question}\n\n"
             f"Primary story (reference facts only — do not copy sentences):\n"
             f"{story_block}\n\n"
-            "Answer this question directly in one paragraph, max 70 words: the direct answer first, then one or two sentences of explanation, "
+            "Answer this question directly in one paragraph, max 80 words: the direct answer first, then one or two sentences of explanation, "
             "with wording that does not copy any stored analysis field."
         )
     else:
         user = (
             f"Question: {question}\n"
-            "Answer this question directly in one paragraph, max 70 words: the direct answer first, then one or two sentences of explanation, "
+            "Answer this question directly in one paragraph, max 80 words: the direct answer first, then one or two sentences of explanation, "
             "with wording that does not copy any stored analysis field."
         )
     system = _answer_system_block(

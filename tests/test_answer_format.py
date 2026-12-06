@@ -14,7 +14,7 @@ class AnswerFormatTests(unittest.TestCase):
         self.assertIn("<b><i>🔍 Who leads the deal?</i></b>", html)
 
     def test_prepare_answer_trims_words(self):
-        long = " ".join(f"word{i}" for i in range(120))
+        long = " ".join(f"word{i}" for i in range(200))
         body = prepare_answer_body(long)
         self.assertLessEqual(count_words(body), ANSWER_MAX_WORDS)
 

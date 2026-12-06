@@ -321,6 +321,11 @@ class Database:
                     "INSERT OR REPLACE INTO settings (key, value) "
                     "VALUES ('short_headline_retry_v2', '1')"
                 )
+            # Google News links saved the Google News logo as the cover image.
+            conn.execute(
+                "UPDATE stories SET cover_image_url = NULL "
+                "WHERE url LIKE '%news.google.com%'"
+            )
             # v8: questions shortened to fit a phone; rewrite on next open.
             cleared8 = conn.execute(
                 "SELECT value FROM settings WHERE key = ?",

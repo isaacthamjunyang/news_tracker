@@ -6,7 +6,7 @@ from ai.postprocess import (
     sanitize_user_text,
 )
 
-ANSWER_MAX_WORDS = 70
+ANSWER_MAX_WORDS = 80
 ANSWER_MAX_SENTENCES = 4
 
 

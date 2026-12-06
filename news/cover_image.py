@@ -30,7 +30,16 @@ def _first_match(html: str) -> str | None:
     return None
 
 
+def _is_google_news(url: str | None) -> bool:
+    u = (url or "").lower()
+    return "news.google.com" in u or "gstatic.com" in u or "googleusercontent.com" in u
+
+
 def resolve_cover_image(rss_image: str | None, article_url: str) -> str | None:
+    # Google News links lead to a Google page whose only image is the Google
+    # News logo, not the article's photo: show no image instead.
+    if _is_google_news(article_url):
+        return None if _is_google_news(rss_image) else rss_image
     if rss_image:
         return rss_image
     try:

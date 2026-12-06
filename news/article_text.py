@@ -1,4 +1,5 @@
 import logging
+import re
 
 import httpx
 
@@ -40,3 +41,24 @@ def fetch_article_text(url: str, max_chars: int = 6000) -> str:
     if len(text) > max_chars:
         text = text[:max_chars] + "…"
     return text
+
+_FREE_FLAG = re.compile(r'"isAccessibleForFree"\s*:\s*"?(true|false)', re.IGNORECASE)
+
+
+def is_free_article(url: str) -> bool | None:
+    """True if the page says it is free to read, False if paywalled or the
+    page does not say. None if the page could not be loaded (try later)."""
+    try:
+        with httpx.Client(
+            headers={"User-Agent": USER_AGENT},
+            follow_redirects=True,
+            timeout=20.0,
+        ) as client:
+            resp = client.get(url)
+            resp.raise_for_status()
+            html = resp.text[:800_000]
+    except Exception:
+        logger.debug("Paywall check failed for %s", url, exc_info=True)
+        return None
+    m = _FREE_FLAG.search(html)
+    return bool(m) and m.group(1).lower() == "true"

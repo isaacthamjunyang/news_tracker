@@ -24,6 +24,8 @@ class RawStory:
     published_at: str | None
     summary_snippet: str | None
     image_url: str | None = None
+    # Keep only if the article page says it is free to read (no paywall).
+    free_only: bool = False
 
 
 def load_rss_sources(path: str) -> list[dict[str, str]]:
@@ -165,6 +167,9 @@ def fetch_all_sources(
         url = (src.get("url") or "").strip()
         t0 = _time.monotonic()
         batch, ok = fetch_rss_feed(name, url)
+        if src.get("free_only") is True:
+            for item in batch:
+                item.free_only = True
         elapsed = _time.monotonic() - t0
         if progress and isinstance(progress, FetchProgress):
             progress.complete_site(name, ok=ok, seconds=elapsed)

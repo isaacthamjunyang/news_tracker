@@ -17,7 +17,7 @@ MAX_LEN = 4096
 
 REPORT_EXPLANATION_WORDS = 20
 CARD_WHAT_WORDS = 30
-CARD_WHY_WORDS = 50
+CARD_WHY_WORDS = 60
 CARD_WHY_SENTENCES = 5
 CARD_HISTORY_WORDS = 20
 CARD_SG_WORDS = 30
@@ -208,7 +208,7 @@ def format_story_card(
     lines.extend(
         [
             "",
-            "<b><i>🕰️ Has this happened before?</i></b>",
+            f"<b><i>🕰️ Has this happened before?{_history_year(story)}</i></b>",
             "",
             history,
         ]
@@ -229,6 +229,13 @@ def format_story_card(
             ]
         )
     return _fit_under_limit("\n".join(lines))
+
+
+def _history_year(story: Story) -> str:
+    """The past event's year in brackets for the history header, e.g. (2016)."""
+    parsed = parse_historical_parallels(story.historical_parallels or "")
+    year = str((parsed or {}).get("year") or "").strip()
+    return f" ({_esc(year)})" if year else ""
 
 
 def _historical_block(raw: str, *, event_short_url: str | None = None) -> str:

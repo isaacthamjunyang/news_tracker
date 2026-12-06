@@ -22,7 +22,7 @@
 - **Timezone:** Asia/Singapore **(default)**
 
 ### Sources
-**News outlets (RSS, free) (default list):** The Verge AI, TechCrunch AI, Ars Technica, MIT Technology Review, VentureBeat AI, Wired, The Register, Reuters Tech, CNA Tech, The Straits Times Tech, Google AI Blog, OpenAI News, Anthropic News, Hugging Face Blog. Easy to add more in `sources.yaml`.
+**News outlets (RSS, free) (default list):** The Verge AI, TechCrunch AI, Ars Technica, MIT Technology Review, VentureBeat AI, Wired, The Register, CNA Tech, The Straits Times (Singapore and World, free stories only), Google AI Blog, OpenAI News, Anthropic News, Hugging Face Blog. Easy to add more in `sources.yaml`.
 **Social (Stage 5):** Hacker News (Algolia API), Reddit (subreddit RSS: r/MachineLearning, r/artificial, r/singularity, r/LocalLLaMA), Bluesky (public search API), YouTube (channel uploads via API). X is optional and paid. Instagram is not feasible.
 
 ### Every 20 minutes (default)

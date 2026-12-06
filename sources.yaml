@@ -44,15 +44,19 @@ rss:
   - name: The Register
     url: https://www.theregister.com/headlines.atom
     region: UK
-  - name: Reuters Technology
-    url: https://news.google.com/rss/search?q=site:reuters.com+(technology+OR+artificial+intelligence)&hl=en-US&gl=US&ceid=US:en
-    region: UK
   - name: CNA Technology
     url: https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6936
     region: Singapore
-  - name: Straits Times Tech
-    url: https://news.google.com/rss/search?q=site:straitstimes.com+technology&hl=en-SG&gl=SG&ceid=SG:en
+  # ST has no tech feed. Its Singapore and World feeds are checked by the AI
+  # filter, and free_only keeps just the stories ST marks free to read.
+  - name: Straits Times Singapore
+    url: https://www.straitstimes.com/news/singapore/rss.xml
     region: Singapore
+    free_only: true
+  - name: Straits Times World
+    url: https://www.straitstimes.com/news/world/rss.xml
+    region: Singapore
+    free_only: true
   - name: Google AI Blog
     url: https://blog.google/technology/ai/rss/
     region: US
