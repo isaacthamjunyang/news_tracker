@@ -319,3 +319,28 @@ class EmptyButtonsTests(_TempDb):
                 )
 
         self.assertEqual(asyncio.run(run()), short)
+
+
+class TavilyAccountUsageTests(unittest.TestCase):
+    def test_reads_account_usage(self):
+        from ai import tavily_budget
+
+        resp = mock.Mock()
+        resp.json.return_value = {
+            "key": {"usage": 5, "limit": None},
+            "account": {"plan_usage": 870, "plan_limit": 1000},
+        }
+        with mock.patch("httpx.get", return_value=resp) as get:
+            got = tavily_budget.fetch_tavily_account_usage("tvly-test")
+        self.assertEqual(got, (870, 1000))
+        self.assertEqual(
+            get.call_args.kwargs["headers"]["Authorization"], "Bearer tvly-test"
+        )
+        self.assertIn("130 remaining", tavily_budget.tavily_account_status_line(870, 1000))
+
+    def test_falls_back_when_tavily_unreachable(self):
+        from ai import tavily_budget
+
+        with mock.patch("httpx.get", side_effect=OSError("down")):
+            self.assertIsNone(tavily_budget.fetch_tavily_account_usage("k"))
+        self.assertIsNone(tavily_budget.fetch_tavily_account_usage(""))

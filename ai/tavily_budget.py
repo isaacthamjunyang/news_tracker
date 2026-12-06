@@ -66,6 +66,44 @@ def tavily_allowed(db: Database, cfg: Config) -> tuple[bool, str | None]:
     return True, None
 
 
+TAVILY_USAGE_URL = "https://api.tavily.com/usage"
+
+
+def fetch_tavily_account_usage(api_key: str) -> tuple[int, int | None] | None:
+    """(credits used, plan limit) for the whole Tavily account, as its
+    dashboard shows them. None if Tavily can't be asked right now."""
+    if not api_key:
+        return None
+    import httpx
+
+    try:
+        resp = httpx.get(
+            TAVILY_USAGE_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=8.0,
+        )
+        resp.raise_for_status()
+        account = (resp.json() or {}).get("account") or {}
+        used = account.get("plan_usage")
+        if used is None:
+            return None
+        limit = account.get("plan_limit")
+        return int(used), (int(limit) if limit is not None else None)
+    except Exception as exc:
+        logger.info("Could not read Tavily usage: %s", exc)
+        return None
+
+
+def tavily_account_status_line(used: int, limit: int | None) -> str:
+    if not limit:
+        return f"Tavily credits: {used} used this month (whole account)"
+    remaining = max(0, limit - used)
+    return (
+        f"Tavily credits: {used} used, {remaining} remaining "
+        f"(of {limit} this month, whole account)"
+    )
+
+
 def tavily_status_line(db: Database, cfg: Config) -> str:
     used = tavily_credits_used(db, cfg)
     limit = tavily_credits_limit(cfg)

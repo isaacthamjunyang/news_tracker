@@ -108,10 +108,21 @@ async def usage_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     else:
         lines.append("• No Claude usage recorded yet.")
     lines.append(f"• Tavily (API cost): ${tavily_cost:.2f}")
-    lines.append(tavily_status_line(db, cfg))
-    tavily_warn = tavily_usage_warning_line(db, cfg)
-    if tavily_warn:
-        lines.append(f"<b>{tavily_warn}</b>")
+    # Tavily's own count covers every search on the account (laptop,
+    # testing, Railway); the bot's count only sees its own searches.
+    from ai.tavily_budget import (
+        fetch_tavily_account_usage,
+        tavily_account_status_line,
+    )
+
+    account = await asyncio.to_thread(fetch_tavily_account_usage, cfg.tavily_api_key)
+    if account:
+        lines.append(tavily_account_status_line(*account))
+    else:
+        lines.append(tavily_status_line(db, cfg))
+        tavily_warn = tavily_usage_warning_line(db, cfg)
+        if tavily_warn:
+            lines.append(f"<b>{tavily_warn}</b>")
     await update.message.reply_html(
         "\n".join(lines),
         link_preview_options=LinkPreviewOptions(is_disabled=True),
