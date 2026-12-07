@@ -340,6 +340,14 @@ class Database:
                 conn.execute(
                     "INSERT INTO settings (key, value) VALUES ('period_brief_reset_v1', '1')"
                 )
+            # Digest lines all opened "This matters because"; write them again.
+            if not conn.execute(
+                "SELECT 1 FROM settings WHERE key = 'period_brief_reset_v2'"
+            ).fetchone():
+                conn.execute("UPDATE stories SET period_brief = NULL")
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('period_brief_reset_v2', '1')"
+                )
             # v8: questions shortened to fit a phone; rewrite on next open.
             cleared8 = conn.execute(
                 "SELECT value FROM settings WHERE key = ?",

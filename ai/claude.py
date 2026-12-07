@@ -161,7 +161,11 @@ Source: {source_name}
 What happened: {summary}
 Why it matters: {why}
 
-Write one complete sentence explaining why this story matters to a reader, max {max_words} words, plain English, no line break. It must have a subject and a main verb and make sense on its own."""
+Write one complete sentence, max {max_words} words, plain English, no line break, that tells the reader what happened and why it matters in this specific story.
+- Start with the story's own subject (the people, company, country or market involved), not with a stock phrase.
+- Never start with "This matters because", "This story matters because", "This is important because", "This means" or any similar fixed opener, and never use the words "this story".
+- Name the concrete cause, effect, number or group affected, e.g. "Asian stock markets dipped because investors are nervous about Nvidia's slowing sales and what it means for AI spending."
+- Vary the structure to fit the story; it must have a subject and a main verb and make sense on its own."""
 
 FOLLOWUP_ANSWER_BASE = """You answer a reader's follow-up question about a news story.
 Be specific and show real-world impact: concrete numbers, who is affected, what changes next, or why it is a turning point.

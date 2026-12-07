@@ -186,6 +186,21 @@ def constrain_text(
     return out, over
 
 
+_STOCK_OPENER_RE = re.compile(
+    r"^\s*(?:this|the|that)\s+(?:story\s+|news\s+|development\s+|move\s+)?"
+    r"(?:matters|is\s+important|is\s+significant)\s+because\s+",
+    re.IGNORECASE,
+)
+
+
+def strip_stock_opener(text: str) -> str:
+    """Drop a fixed 'This (story) matters because' opener and recapitalise."""
+    out = _STOCK_OPENER_RE.sub("", text or "", count=1)
+    if out != (text or "") and out:
+        out = out[0].upper() + out[1:]
+    return out
+
+
 def filter_entities(entities: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for raw in entities or []:

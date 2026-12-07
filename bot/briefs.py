@@ -3,7 +3,7 @@ import asyncio
 from telegram.ext import Application
 
 from ai.claude import BRIEF_MAX_WORDS, generate_period_brief
-from ai.postprocess import constrain_text
+from ai.postprocess import constrain_text, strip_stock_opener
 from config import Config
 from db.models import Database, Story
 
@@ -14,7 +14,7 @@ async def ensure_story_brief(
 ) -> str:
     if story.period_brief:
         brief, _ = constrain_text(
-            story.period_brief,
+            strip_stock_opener(story.period_brief),
             max_words=BRIEF_MAX_WORDS,
             max_sentences=1,
         )
@@ -34,6 +34,8 @@ async def ensure_story_brief(
     )
     if not brief:
         brief = story.summary or story.headline
-    brief, _ = constrain_text(brief, max_words=BRIEF_MAX_WORDS, max_sentences=1)
+    brief, _ = constrain_text(
+        strip_stock_opener(brief), max_words=BRIEF_MAX_WORDS, max_sentences=1
+    )
     await asyncio.to_thread(db.set_period_brief, story.id, brief)
     return brief
