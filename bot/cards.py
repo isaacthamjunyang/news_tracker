@@ -5,6 +5,7 @@ from typing import Any
 from ai.postprocess import (
     constrain_text,
     is_specific_sg_angle,
+    looks_complete_sentence,
     normalize_paragraph,
 )
 from bot.periods import ReportHeader
@@ -75,6 +76,8 @@ def _italic_source_date_line(story: Story, tz_name: str) -> str:
 def report_teaser(story: Story, *, brief: str | None = None) -> str:
     source = (brief or "").strip() or (story.summary or "").strip() or story.headline
     text, _ = constrain_text(source, max_words=REPORT_EXPLANATION_WORDS, max_sentences=1)
+    if not looks_complete_sentence(text, min_words=1):
+        return ""  # never show a cut-off fragment under the headline
     return _esc(text)
 
 
@@ -89,7 +92,8 @@ def format_story_report_block(
     emoji = topic_emoji_for_story(story)
     headline = _headline_html(display_headline(story), emoji=emoji, index=index)
     # Empty line between the bold headline and its one-sentence summary.
-    body = [report_teaser(story, brief=brief)]
+    teaser = report_teaser(story, brief=brief)
+    body = [teaser] if teaser else []
     link = link_line_display(article_short_url or story.url)
     if link:
         body.append(link)

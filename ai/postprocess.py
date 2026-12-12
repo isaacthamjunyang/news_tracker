@@ -27,11 +27,68 @@ def normalize_paragraph(text: str) -> str:
     return _PARAGRAPH_NL_RE.sub(" ", (text or "").strip())
 
 
+# Words ending in a full stop that almost never end a sentence. Splitting on
+# every ". " cut digest lines to "...at the FBI, and Rep." or just "Sen.".
+_ABBREVIATIONS = frozenset(
+    """
+    rep reps sen sens gov govt pres rev hon amb sec gen lt col maj capt cmdr
+    adm sgt cpl mr mrs ms dr prof st mt ft jr sr inc corp co ltd llc plc bros
+    dept univ assn vs v no nos fig approx est jan feb mar apr jun jul aug sep
+    sept oct nov dec mon tue tues wed thu thur thurs fri sat sun
+    """.split()
+)
+_TITLES = frozenset(
+    "rep reps sen sens gov pres rev hon amb sec gen lt col maj capt cmdr adm "
+    "sgt cpl mr mrs ms dr prof st mt".split()
+)
+# Dotted short forms such as U.S., U.K., e.g., i.e., a.m., Ph.D.
+_DOTTED_RE = re.compile(r"^(?:[A-Za-z]{1,2}\.){2,}$")
+_INITIAL_RE = re.compile(r"^[A-Z]\.$")
+
+
+def _ends_with_abbreviation(chunk: str) -> bool:
+    """True when the last word of chunk is an abbreviation, not a sentence end."""
+    words = chunk.rstrip().split()
+    if not words:
+        return False
+    last = words[-1].lstrip("(\"'“‘[")
+    if not last.endswith("."):
+        return False
+    if _DOTTED_RE.match(last) or _INITIAL_RE.match(last):
+        return True
+    return last[:-1].lower() in _ABBREVIATIONS
+
+
 def _sentences(text: str) -> list[str]:
     text = (text or "").strip()
     if not text:
         return []
-    return [s.strip() for s in SENT_SPLIT.split(text) if s.strip()]
+    out: list[str] = []
+    buf = ""
+    for part in SENT_SPLIT.split(text):
+        part = part.strip()
+        if not part:
+            continue
+        buf = f"{buf} {part}" if buf else part
+        if not _ends_with_abbreviation(buf):
+            out.append(buf)
+            buf = ""
+    if buf:
+        out.append(buf)
+    return out
+
+
+def looks_complete_sentence(text: str, *, min_words: int = 8) -> bool:
+    """A digest line that reads as a whole sentence, not a cut-off fragment."""
+    text = (text or "").strip()
+    if not text or not text.endswith((".", "!", "?", '."', ".”")):
+        return False
+    if count_words(text) < min_words:
+        return False
+    # A title or initial at the end ("...and Rep.", "Sen.") means the line was
+    # cut before the name. "...in the U.S." is a fine ending.
+    last = text.split()[-1].lstrip("(\"'“‘[")
+    return not (_INITIAL_RE.match(last) or last[:-1].lower() in _TITLES)
 
 
 def limit_sentences(text: str, max_sentences: int) -> str:

@@ -107,6 +107,10 @@ async def build_storylines(app: Any, *, force: bool = False) -> list[Storyline]:
             db=db,
             cfg=cfg,
         )
+        if data is None:
+            # Claude unreachable: don't remember "no storylines" for an hour.
+            # Show the last saved list if there is one.
+            return last_storylines(app)
         storylines = _parse(data, {int(s.id) for s in stories})
 
     app.bot_data["storylines_cache"] = (time.monotonic(), storylines)

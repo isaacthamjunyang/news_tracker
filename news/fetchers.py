@@ -58,9 +58,12 @@ def _entry_published(entry: Any) -> str | None:
             return dt.isoformat()
         except (TypeError, ValueError, OverflowError):
             pass
-    if getattr(entry, "published_parsed", None):
+    # Atom feeds give ISO dates, which feedparser also offers pre-parsed.
+    for attr in ("published_parsed", "updated_parsed"):
+        t = getattr(entry, attr, None)
+        if not t:
+            continue
         try:
-            t = entry.published_parsed
             dt = datetime(*t[:6], tzinfo=timezone.utc)
             return dt.isoformat()
         except (TypeError, ValueError):

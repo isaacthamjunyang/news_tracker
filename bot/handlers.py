@@ -58,7 +58,7 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/storylines — this week's ongoing storylines\n"
         "/usage — API spend this month\n\n"
         f"Digests at {_clock(cfg.digest_time)} and {_clock(cfg.evening_digest_time)}, "
-        "a weekly report on Sundays and a monthly one on the last day.\n\n"
+        f"a weekly report on {_weekly_day(cfg)} and a monthly one on the last day.\n\n"
         "Tap a number for the full story. To ask about it, reply to the card or "
         "just type your question.\n\n"
         f"No alerts or fetching {cfg.quiet_hours.replace('-', ' to ')}.",
@@ -119,6 +119,15 @@ async def usage_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "\n".join(lines),
         link_preview_options=LinkPreviewOptions(is_disabled=True),
     )
+
+
+def _weekly_day(cfg) -> str:
+    """Day name of the weekly report, from WEEKLY_REPORT_TIME (was always "Sundays")."""
+    names = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"]
+    try:
+        return names[cfg.weekly_report_days[0]]
+    except (IndexError, TypeError):
+        return "Sundays"
 
 
 def _clock(hhmm: str) -> str:

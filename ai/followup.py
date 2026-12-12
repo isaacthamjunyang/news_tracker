@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Any
 
@@ -509,7 +510,11 @@ async def _extend_pool(
 ) -> list[str]:
     if not client:
         return pool
-    candidates = _collect_suggest_candidates(headline, entities)
+    # Google autocomplete is a slow blocking web call: keep it off the
+    # event loop so other taps and commands aren't frozen meanwhile.
+    candidates = await asyncio.to_thread(
+        _collect_suggest_candidates, headline, entities
+    )
     drafted = await _sonnet_questions(
         client,
         headline=headline,
@@ -568,7 +573,11 @@ async def ensure_preset_follow_up_buttons(
     )
 
     try:
-        candidates = _collect_suggest_candidates(headline, entities)
+        # Google autocomplete is a slow blocking web call: keep it off the
+        # event loop so other taps and commands aren't frozen meanwhile.
+        candidates = await asyncio.to_thread(
+            _collect_suggest_candidates, headline, entities
+        )
         drafted = await _sonnet_questions(
             client,
             headline=headline,

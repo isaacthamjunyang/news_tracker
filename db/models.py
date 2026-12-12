@@ -77,7 +77,9 @@ class Database:
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.path)
+        # Several threads write at once (fetch, taps, digests): wait up to
+        # 30 s for a lock instead of the default 5 s before failing.
+        conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
         try:
             yield conn
@@ -348,6 +350,14 @@ class Database:
                 conn.execute(
                     "INSERT INTO settings (key, value) VALUES ('period_brief_reset_v2', '1')"
                 )
+            # Digest lines were cut at "Rep." / "Sen." / "U.S."; write them again.
+            if not conn.execute(
+                "SELECT 1 FROM settings WHERE key = 'period_brief_reset_v3'"
+            ).fetchone():
+                conn.execute("UPDATE stories SET period_brief = NULL")
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('period_brief_reset_v3', '1')"
+                )
             # v8: questions shortened to fit a phone; rewrite on next open.
             cleared8 = conn.execute(
                 "SELECT value FROM settings WHERE key = ?",
@@ -471,12 +481,16 @@ class Database:
     def set_story_topic_slugs(self, story_id: int, slugs: list[str]) -> None:
         if not slugs:
             return
+        # Look up (or create) the topics before opening the write below.
+        # Doing it inside opened a second connection while this one held the
+        # write lock, so it waited 5 s and failed with "database is locked":
+        # topics were never saved and other writes stalled meanwhile.
+        topic_ids = [self.ensure_story_topic(slug) for slug in slugs[:3]]
         with self._conn() as conn:
             conn.execute(
                 "DELETE FROM story_topic_links WHERE story_id = ?", (story_id,)
             )
-            for i, slug in enumerate(slugs[:3]):
-                topic_id = self.ensure_story_topic(slug)
+            for i, topic_id in enumerate(topic_ids):
                 if not topic_id:
                     continue
                 conn.execute(
@@ -797,15 +811,29 @@ class Database:
         story_ids = [int(x) for x in ids if isinstance(x, (int, str)) and str(x).isdigit()]
         return sid, story_ids
 
+    _MEMORY_STOPWORDS = frozenset(
+        "the and for are was were what why how who when where which will would "
+        "could should does did has have had this that these those with from into "
+        "about than then them they their there its it's can not but you your our "
+        "out more most much many any all also just like mean means story news".split()
+    )
+
     def search_stories_memory(self, query: str, limit: int = 8) -> list[Story]:
+        """Stored stories that share the most key words with the question."""
         q = (query or "").strip()
         if not q:
             return []
-        tokens = [t for t in re.split(r"\W+", q.lower()) if len(t) > 2][:8]
+        tokens: list[str] = []
+        for t in re.split(r"\W+", q.lower()):
+            # Common words ("what", "the", "for") matched almost every story,
+            # so "related stories" were just the top-scoring ones.
+            if len(t) > 2 and t not in self._MEMORY_STOPWORDS and t not in tokens:
+                tokens.append(t)
+        tokens = tokens[:8]
         if not tokens:
-            tokens = [q.lower()]
+            return []
         clauses: list[str] = []
-        params: list[str] = []
+        params: list[Any] = []
         for tok in tokens:
             like = f"%{tok}%"
             clauses.append(
@@ -818,10 +846,20 @@ class Database:
             f"SELECT * FROM stories WHERE {where} "
             "ORDER BY importance DESC, created_at DESC LIMIT ?"
         )
-        params.append(limit)
+        params.append(max(limit * 25, 200))
         with self._conn() as conn:
             rows = conn.execute(sql, params).fetchall()
-        return [self._row_to_story(r) for r in rows]
+        stories = [self._row_to_story(r) for r in rows]
+
+        def hits(s: Story) -> int:
+            text = " ".join(
+                [s.headline or "", s.summary or "", s.why_it_matters or ""]
+            ).lower()
+            return sum(1 for t in tokens if t in text)
+
+        # Most matching words first; importance breaks ties (sort is stable).
+        stories.sort(key=hits, reverse=True)
+        return stories[:limit]
 
     def set_period_brief(self, story_id: int, brief: str) -> None:
         with self._conn() as conn:

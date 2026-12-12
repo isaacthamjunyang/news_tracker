@@ -17,6 +17,7 @@ from ai.postprocess import (
     first_sentence,
     is_specific_sg_angle,
     limit_lines,
+    looks_complete_sentence,
     normalize_historical_events,
     normalize_paragraph,
     sanitize_user_text,
@@ -71,6 +72,7 @@ WHY_MAX_WORDS = 60
 WHY_MAX_SENTENCES = 5
 HISTORICAL_MAX_WORDS = 20
 SG_MAX_WORDS = 30
+BRIEF_MIN_WORDS = 20
 BRIEF_MAX_WORDS = 30
 
 ANALYSIS_WRITING_RULES = f"""
@@ -161,7 +163,7 @@ Source: {source_name}
 What happened: {summary}
 Why it matters: {why}
 
-Write one complete sentence, max {max_words} words, plain English, no line break, that tells the reader what happened and why it matters in this specific story.
+Write one complete sentence of {min_words} to {max_words} words, plain English, no line break, that tells the reader what happened and why it matters in this specific story.
 - Start with the story's own subject (the people, company, country or market involved), not with a stock phrase.
 - Never start with "This matters because", "This story matters because", "This is important because", "This means" or any similar fixed opener, and never use the words "this story".
 - Name the concrete cause, effect, number or group affected, e.g. "Asian stock markets dipped because investors are nervous about Nvidia's slowing sales and what it means for AI spending."
@@ -318,7 +320,16 @@ def _extract_json(text: str) -> dict[str, Any]:
     elif text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
         text = re.sub(r"\s*```$", "", text)
-    return json.loads(text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        # A short line before or after the JSON ("Here is the JSON:") made
+        # the whole call count as failed. Read the first JSON value instead.
+        starts = [i for i in (text.find("{"), text.find("[")) if i >= 0]
+        if not starts:
+            raise
+        value, _ = json.JSONDecoder().raw_decode(text[min(starts):])
+        return value
 
 
 async def _gather_source_block(
@@ -889,17 +900,13 @@ async def generate_period_brief(
         BRIEF_SYSTEM_BASE, user_facing=True, jargon_level=jargon_level
     )
 
-    async def _draft(*, tighten: bool = False) -> str | None:
-        extra = (
-            f"\n\nYour previous draft was too long. Stay at or under {BRIEF_MAX_WORDS} words."
-            if tighten
-            else ""
-        )
+    async def _draft(*, extra: str = "") -> str | None:
         user = BRIEF_USER.format(
             headline=headline,
             source_name=source_name,
             summary=summary,
             why=why_it_matters[:1200],
+            min_words=BRIEF_MIN_WORDS,
             max_words=BRIEF_MAX_WORDS,
         )
         return await _call_text(
@@ -912,17 +919,35 @@ async def generate_period_brief(
             cfg=cfg,
         )
 
-    text = await _draft()
-    if not text:
+    raw = await _draft()
+    if not raw:
         return None
-    text, over = constrain_text(text, max_words=BRIEF_MAX_WORDS, max_sentences=1)
-    if over:
-        retry = await _draft(tighten=True)
-        if retry:
-            text, _ = constrain_text(
-                retry, max_words=BRIEF_MAX_WORDS, max_sentences=1
+    text, over = constrain_text(raw, max_words=BRIEF_MAX_WORDS, max_sentences=1)
+    words = count_words(text)
+    if over or words < BRIEF_MIN_WORDS or not looks_complete_sentence(text):
+        # One retry with a pointed note. Keep whichever draft fits best.
+        if over:
+            note = f"Your previous draft was too long. Use {BRIEF_MIN_WORDS} to {BRIEF_MAX_WORDS} words."
+        elif words < BRIEF_MIN_WORDS:
+            note = f"Your previous draft was too short. Use {BRIEF_MIN_WORDS} to {BRIEF_MAX_WORDS} words."
+        else:
+            note = "Your previous draft was not one complete sentence. Write one complete sentence."
+        retry_raw = await _draft(extra="\n\n" + note)
+        if retry_raw:
+            retry, _ = constrain_text(
+                retry_raw, max_words=BRIEF_MAX_WORDS, max_sentences=1
             )
-    return text
+            if _brief_fit(retry) > _brief_fit(text):
+                text = retry
+    return text if looks_complete_sentence(text) else None
+
+
+def _brief_fit(text: str) -> int:
+    """Higher is better: a complete sentence inside the word range wins."""
+    if not looks_complete_sentence(text):
+        return 0
+    n = count_words(text)
+    return 2 if BRIEF_MIN_WORDS <= n <= BRIEF_MAX_WORDS else 1
 
 
 def _normalize_question_key(question: str) -> str:
@@ -1377,9 +1402,19 @@ def _format_stories_memory_block(stories: list[Any]) -> str:
         return "(No matching stored stories.)"
     parts: list[str] = []
     for s in stories[:8]:
-        headline = getattr(s, "headline", s.get("headline", ""))
-        summary = getattr(s, "summary", s.get("summary", ""))
-        why = getattr(s, "why_it_matters", s.get("why_it_matters", ""))
+        # Stories are objects; plain dicts are accepted too. (getattr's
+        # default was s.get(...), which crashed on every Story.)
+        if isinstance(s, dict):
+            headline = s.get("headline", "")
+            summary = s.get("summary", "")
+            why = s.get("why_it_matters", "")
+        else:
+            headline = getattr(s, "headline", "")
+            summary = getattr(s, "summary", "")
+            why = getattr(s, "why_it_matters", "")
+        headline = clean_headline(headline or "")
+        summary = summary or ""
+        why = why or ""
         parts.append(
             f"• {headline}\n  What happened: {first_sentence(summary)}\n"
             f"  Why it matters: {first_sentence(str(why))}"
