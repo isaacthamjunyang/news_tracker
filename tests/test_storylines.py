@@ -30,5 +30,38 @@ class StorylineParseTests(unittest.TestCase):
         self.assertEqual(_parse({"storylines": "x"}, {1}), [])
 
 
+class StorylineListTests(unittest.TestCase):
+    def _storylines(self):
+        from ai.storylines import Storyline
+        return [
+            Storyline(title="Nvidia Megaspeed chip smuggling scandal", story_ids=list(range(15)), where_it_stands=""),
+            Storyline(title="US ban on Chinese cars", story_ids=[1, 2, 3], where_it_stands=""),
+        ]
+
+    def test_list_text_has_emoji_and_count_on_next_line(self):
+        from types import SimpleNamespace
+        from bot.storylines_view import _list_text
+        app = SimpleNamespace(bot_data={"config": SimpleNamespace(timezone="Asia/Singapore")})
+        text = _list_text(app, self._storylines(), ["🔌", "🚗"])
+        self.assertIn("<b>1. 🔌 Nvidia Megaspeed chip smuggling scandal</b>\n(15 stories)\n\n", text)
+        self.assertIn("<b>2. 🚗 US ban on Chinese cars</b>\n(3 stories)\n\n", text)
+
+    def test_buttons_are_short_numbers(self):
+        from bot.storylines_view import _list_keyboard
+        kb = _list_keyboard(self._storylines())
+        buttons = [b for row in kb.inline_keyboard for b in row]
+        self.assertEqual([b.text for b in buttons], ["1", "2"])
+        self.assertEqual([b.callback_data for b in buttons], ["sl:0", "sl:1"])
+
+    def test_emoji_uses_most_common_story_topic(self):
+        from types import SimpleNamespace
+        from bot.storylines_view import storyline_emoji
+        stories = [SimpleNamespace(headline_emoji=e) for e in ["🕵️", "🔌", "🔌"]]
+        self.assertEqual(storyline_emoji(self._storylines()[0], stories), "🔌")
+        from bot.story_emoji import headline_emoji_for_content
+        s = self._storylines()[1]
+        self.assertEqual(storyline_emoji(s, []), headline_emoji_for_content(s.title))
+
+
 if __name__ == "__main__":
     unittest.main()

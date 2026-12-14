@@ -20,6 +20,11 @@ from bot.cards import _esc, display_headline, link_line_display
 from bot.keyboards import index_keyboard
 from bot.periods import period_window
 from bot.short_urls import resolve_short_url
+from bot.story_emoji import (
+    DEFAULT_EMOJI,
+    headline_emoji_for_content,
+    topic_emoji_for_story,
+)
 
 from bot.errors import answer_query
 
@@ -34,29 +39,49 @@ NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 _BUSY_KEY = "storylines_busy"
 
 
-def _list_text(app: Application, storylines: list[Storyline]) -> str:
+def storyline_emoji(storyline: Storyline, stories: list) -> str:
+    """Topic emoji for a storyline: the one most of its stories share."""
+    counts: dict[str, int] = {}
+    for story in stories:
+        emoji = topic_emoji_for_story(story)
+        if emoji != DEFAULT_EMOJI:
+            counts[emoji] = counts.get(emoji, 0) + 1
+    if counts:
+        return max(counts, key=counts.get)  # ties: first story's topic wins
+    return headline_emoji_for_content(storyline.title)
+
+
+def _list_text(
+    app: Application, storylines: list[Storyline], emojis: list[str]
+) -> str:
     cfg = app.bot_data["config"]
     _, _, header = period_window("week", cfg.timezone)
     lines = [f"<b><i>Storylines this week · {_esc(header.date_line)}</i></b>", ""]
-    for i, s in enumerate(storylines, 1):
+    for i, (s, emoji) in enumerate(zip(storylines, emojis), 1):
         n = len(s.story_ids)
-        lines.append(f"{i}. {_esc(s.title)} ({n} {'story' if n == 1 else 'stories'})")
-    lines.append("")
-    lines.append("Tap a storyline to see how it developed.")
+        lines.append(f"<b>{i}. {emoji} {_esc(s.title)}</b>")
+        lines.append(f"({n} {'story' if n == 1 else 'stories'})")
+        lines.append("")
+    lines.append("Tap a number to see how that storyline developed.")
     return "\n".join(lines)
 
 
 def _list_keyboard(storylines: list[Storyline]) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        [
-            [
-                InlineKeyboardButton(
-                    f"{s.title} ({len(s.story_ids)})", callback_data=f"sl:{i}"
-                )
-            ]
-            for i, s in enumerate(storylines)
-        ]
-    )
+    # Numbered buttons, like the digests: long titles get cut off on a phone.
+    buttons = [
+        InlineKeyboardButton(str(i), callback_data=f"sl:{i - 1}")
+        for i in range(1, len(storylines) + 1)
+    ]
+    return InlineKeyboardMarkup([buttons[j : j + 5] for j in range(0, len(buttons), 5)])
+
+
+def _storyline_emojis(app: Application, storylines: list[Storyline]) -> list[str]:
+    db = app.bot_data["db"]
+    out: list[str] = []
+    for s in storylines:
+        stories = [st for st in (db.get_story(sid) for sid in s.story_ids) if st]
+        out.append(storyline_emoji(s, stories))
+    return out
 
 
 async def send_storylines_list(
@@ -64,7 +89,11 @@ async def send_storylines_list(
 ) -> None:
     """Build (or reuse) this week's storylines and show the list."""
     storylines = await build_storylines(app)
-    text = _list_text(app, storylines) if storylines else NONE_YET
+    if storylines:
+        emojis = await asyncio.to_thread(_storyline_emojis, app, storylines)
+        text = _list_text(app, storylines, emojis)
+    else:
+        text = NONE_YET
     markup = _list_keyboard(storylines) if storylines else None
     if status_message_id is not None:
         try:
