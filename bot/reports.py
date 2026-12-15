@@ -12,8 +12,17 @@ from bot.short_urls import resolve_short_url
 from bot.keyboards import index_keyboard
 from bot.periods import ReportHeader
 from db.models import Story
+from news.sources_config import is_paywalled_source, load_paywalled_outlets
 
 logger = logging.getLogger(__name__)
+
+
+def pick_free_story(group: list[Story], paywalled: list[str]) -> Story:
+    """The first story in the group from a free source, else the first."""
+    for story in group:
+        if not is_paywalled_source(story.source_name, paywalled):
+            return story
+    return group[0]
 
 
 async def send_story_index(
@@ -36,8 +45,8 @@ async def send_story_index(
     cfg = app.bot_data["config"]
     bitly = cfg.bitly_token
 
-    # Merge stories about the same event into one item; the extra outlets'
-    # links go under the main link. Callers may pass a few spare stories
+    # Merge stories about the same event into one item, shown with one
+    # link. Callers may pass a few spare stories
     # plus a limit, so merged slots are refilled.
     from ai.same_event import group_same_event
 
@@ -50,7 +59,10 @@ async def send_story_index(
         grouped = [(s, []) for s in stories]
     if limit is not None:
         grouped = grouped[:limit]
-    stories = [main for main, _ in grouped]
+    # One link per item: when outlets are merged, show the story from a
+    # free source (paywalled outlets go last), and drop the other links.
+    paywalled = load_paywalled_outlets(cfg.sources_path)
+    stories = [pick_free_story([main, *extras], paywalled) for main, extras in grouped]
     briefs: list[str] = []
     for story in stories:
         fresh = await asyncio.to_thread(db.get_story, story.id) or story
@@ -69,16 +81,6 @@ async def send_story_index(
             resolve_short_url, db, story.url, bitly_token=bitly
         )
         article_short_urls.append(short)
-    extra_short_urls: list[list[str]] = []
-    for _, extras in grouped:
-        urls: list[str] = []
-        for extra in extras:
-            urls.append(
-                await asyncio.to_thread(
-                    resolve_short_url, db, extra.url, bitly_token=bitly
-                )
-            )
-        extra_short_urls.append(urls)
     if callable(footer):
         footer = footer()
     chunks = build_story_report_message(
@@ -86,7 +88,6 @@ async def send_story_index(
         stories,
         briefs=briefs,
         article_short_urls=article_short_urls,
-        extra_short_urls=extra_short_urls,
         footer=footer,
     )
     keyboard = index_keyboard(stories)
