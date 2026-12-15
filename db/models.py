@@ -334,6 +334,41 @@ class Database:
                 conn.execute(
                     "INSERT INTO settings (key, value) VALUES ('scmp_plus_cleanup_v1', '1')"
                 )
+            # The Verge, MIT Technology Review and Wired make readers
+            # subscribe. Once: a saved story from them that another outlet
+            # also covered switches to that outlet's link; the rest go.
+            if not conn.execute(
+                "SELECT 1 FROM settings WHERE key = 'paywalled_outlets_cleanup_v1'"
+            ).fetchone():
+                paid = (
+                    "({col} LIKE '%theverge.com/%' OR {col} LIKE '%technologyreview.com/%' "
+                    "OR {col} LIKE '%wired.com/%')"
+                )
+                conn.execute(
+                    f"DELETE FROM story_sources WHERE {paid.format(col='source_url')}"
+                )
+                rows = conn.execute(
+                    f"SELECT id FROM stories WHERE {paid.format(col='url')}"
+                ).fetchall()
+                for (story_id,) in rows:
+                    alt = conn.execute(
+                        "SELECT source_name, source_url FROM story_sources "
+                        "WHERE story_id = ? AND source_url NOT IN "
+                        "(SELECT url FROM stories) ORDER BY id LIMIT 1",
+                        (story_id,),
+                    ).fetchone()
+                    if alt:
+                        conn.execute(
+                            "UPDATE stories SET source_name = ?, url = ? WHERE id = ?",
+                            (alt[0], alt[1], story_id),
+                        )
+                        continue
+                    for table in ("story_sources", "story_entities", "story_topic_links"):
+                        conn.execute(f"DELETE FROM {table} WHERE story_id = ?", (story_id,))
+                    conn.execute("DELETE FROM stories WHERE id = ?", (story_id,))
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('paywalled_outlets_cleanup_v1', '1')"
+                )
             # Digest lines were saved cut off mid-sentence; write them again.
             if not conn.execute(
                 "SELECT 1 FROM settings WHERE key = 'period_brief_reset_v1'"

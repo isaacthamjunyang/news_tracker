@@ -22,6 +22,14 @@ credible_outlets:
   - SCMP
   - Simon Willison
 
+# Outlets that make readers subscribe (paywall or a monthly article limit).
+# Not fetched; if an old story from one is merged with a free outlet, the
+# digest links the free outlet.
+paywalled_outlets:
+  - The Verge
+  - MIT Technology Review
+  - Wired
+
 social_sources:
   - Reddit
   - Hacker News
@@ -29,23 +37,14 @@ social_sources:
   - YouTube
 
 rss:
-  - name: The Verge AI
-    url: https://www.theverge.com/rss/ai-artificial-intelligence/index.xml
-    region: US
   - name: TechCrunch AI
     url: https://techcrunch.com/category/artificial-intelligence/feed/
     region: US
   - name: Ars Technica
     url: https://feeds.arstechnica.com/arstechnica/technology-lab
     region: US
-  - name: MIT Technology Review
-    url: https://www.technologyreview.com/feed/
-    region: US
   - name: VentureBeat AI
     url: https://feeds.feedburner.com/venturebeat/SZYF
-    region: US
-  - name: Wired AI
-    url: https://www.wired.com/feed/tag/ai/latest/rss
     region: US
   - name: The Register
     url: https://www.theregister.com/headlines.atom
